@@ -1,0 +1,8 @@
+cc_binary {
+    name: "vangogh_iontest",
+    srcs: ["iontest.c"],
+    cflags: [
+        "-Wall",
+        "-Wno-unused-parameter",
+    ],
+}

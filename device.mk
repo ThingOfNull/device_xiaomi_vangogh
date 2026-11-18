@@ -7,6 +7,15 @@
 # Fingerprint
 TARGET_HAS_UDFPS := true
 
+# Opt-in test build: disable known noncritical 5.10 bring-up crash loops.
+# Product-specific copies precede sm7250-common; normal builds stay unchanged.
+ifeq ($(VANGOGH_510_BRINGUP),true)
+PRODUCT_COPY_FILES += \
+    device/xiaomi/vangogh/bringup-510/init/vendor.qti.adsprpc-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.qti.adsprpc-service.rc \
+    device/xiaomi/vangogh/bringup-510/init/vendor.qti.cdsprpc-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.qti.cdsprpc-service.rc \
+    device/xiaomi/vangogh/bringup-510/init/android.hardware.drm@1.3-service.widevine.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/android.hardware.drm@1.3-service.widevine.rc
+endif
+
 # Inherit from sm7250-common
 $(call inherit-product, device/xiaomi/sm7250-common/lito.mk)
 
