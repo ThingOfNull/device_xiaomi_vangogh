@@ -81,7 +81,8 @@ static size_t out_get_buffer_size(const struct audio_stream* stream);
 #define PATH_VOICE_EARPIECE "voice-earpiece"
 #define PATH_VOICE_SPEAKER "voice-speaker"
 
-/* WCD9385 RX0 digital volume, -84..40 dB, used as the in-call volume. */
+/* LPASS RX macro RX0 digital volume (-84..40 dB in hardware, 1 dB steps);
+ * used as the in-call volume, capped at 0 dB to avoid clipping. */
 #define VOICE_VOLUME_CONTROL "RX_RX0 Digital Volume"
 #define VOICE_VOLUME_MIN_DB (-84)
 #define VOICE_VOLUME_MAX_DB 0
