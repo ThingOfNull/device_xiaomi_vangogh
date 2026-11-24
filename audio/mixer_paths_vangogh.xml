@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<!--
+    Mixer paths for the upstream "ZoomVangogh" ASoC card (7.3 mainline).
+
+    Applied by the tinyalsa primary HAL (device/xiaomi/vangogh/audio-hal)
+    through libaudioroute.  Control names follow the upstream drivers:
+      sound/soc/qcom/qdsp6/q6routing.c   (frontend -> backend mixers)
+      sound/soc/qcom/qdsp6/q6voice-dai.c (VoiceMMode1 mixers)
+      sound/soc/codecs/lpass-rx-macro.c  (RX0..RX3 -> HPHL/HPHR/EAR feeds)
+      sound/soc/codecs/lpass-tx-macro.c  (DEC0 -> ADC0)
+      sound/soc/codecs/wcd938x.c         (RDAC/EAR, AMIC1/ADC1)
+      sound/soc/codecs/cs35l41.c         (ASP speaker amp)
+
+    Hardware paths:
+      Playback speaker    : MultiMedia1 -> SEC_MI2S_RX -> CS35L41 (ASP)
+      Playback earpiece   : MultiMedia1 -> RX_CODEC_DMA_RX_0 -> RX0 ->
+                            RDAC3_MUX(RX1) -> EAR_RDAC -> EAR
+      Playback headphones : MultiMedia1 -> RX_CODEC_DMA_RX_0 -> RX0/RX1 ->
+                            HPHL_RDAC/HPHR_RDAC -> HPHL/HPHR
+      Capture             : AMIC1 -> ADC1 -> DEC0 -> TX_CODEC_DMA_TX_3 ->
+                            MultiMedia2
+      Voice (CS call)     : VoiceMMode1 <-> RX_CODEC_DMA_RX_0 (earpiece) or
+                            SEC_MI2S_RX (speaker), VoiceMMode1 <-> TX_CODEC_DMA_TX_3
+-->
+<mixer>
+    <!-- Codec-only fragments.  These must be defined before the paths that
+         reference them (nested paths are resolved while parsing). -->
+    <path name="speaker-codec">
+        <ctl name="PCM Source" value="ASP" />
+        <ctl name="Analog PCM Volume" value="0" />
+    </path>
+
+    <path name="earpiece-codec">
+        <ctl name="RX_MACRO RX0 MUX" value="AIF1_PB" />
+        <ctl name="RX INT0_1 MIX1 INP0" value="RX0" />
+        <ctl name="RX INT0 DEM MUX" value="CLSH_DSM_OUT" />
+        <ctl name="RX_EAR Mode Switch" value="1" />
+        <ctl name="RDAC3_MUX" value="RX1" />
+        <ctl name="EAR_RDAC Switch" value="1" />
+        <!-- 0..0x10 maps to -18..+6 dB in 1.5 dB steps; 0x0A = -3 dB -->
+        <ctl name="EAR_PA Volume" value="10" />
+    </path>
+
+    <path name="headphones-codec">
+        <ctl name="RX_MACRO RX0 MUX" value="AIF1_PB" />
+        <ctl name="RX_MACRO RX1 MUX" value="AIF1_PB" />
+        <ctl name="RX INT0_1 MIX1 INP0" value="RX0" />
+        <ctl name="RX INT1_1 MIX1 INP0" value="RX1" />
+        <ctl name="RX INT0 DEM MUX" value="CLSH_DSM_OUT" />
+        <ctl name="RX INT1 DEM MUX" value="CLSH_DSM_OUT" />
+        <ctl name="HPHL_RDAC Switch" value="1" />
+        <ctl name="HPHR_RDAC Switch" value="1" />
+    </path>
+
+    <path name="mic-codec">
+        <ctl name="TX DEC0 MUX" value="SWR_MIC" />
+        <ctl name="TX SMIC MUX0" value="ADC0" />
+        <ctl name="TX_AIF1_CAP Mixer DEC0" value="1" />
+        <ctl name="ADC1_MIXER Switch" value="1" />
+        <ctl name="ADC1 Volume" value="6" />
+    </path>
+
+    <!-- Playback paths, selected by the HAL per output device. -->
+    <path name="speaker">
+        <ctl name="SEC_MI2S_RX Audio Mixer MultiMedia1" value="1" />
+        <path name="speaker-codec" />
+    </path>
+
+    <path name="earpiece">
+        <ctl name="RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia1" value="1" />
+        <path name="earpiece-codec" />
+    </path>
+
+    <path name="headphones">
+        <ctl name="RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia1" value="1" />
+        <path name="headphones-codec" />
+    </path>
+
+    <!-- Capture path: MultiMedia2 <- TX_CODEC_DMA_TX_3 <- DEC0 <- ADC1 <- AMIC1 -->
+    <path name="handset-mic">
+        <ctl name="MultiMedia2 Mixer TX_CODEC_DMA_TX_3" value="1" />
+        <path name="mic-codec" />
+    </path>
+
+    <!-- CS call paths: VoiceMMode1 frontend + q6voice RX/TX mixers. -->
+    <path name="voice-earpiece">
+        <path name="earpiece-codec" />
+        <path name="mic-codec" />
+        <ctl name="RX_CODEC_DMA_RX_0 Voice Mixer VoiceMMode1" value="1" />
+        <ctl name="VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_3" value="1" />
+    </path>
+
+    <path name="voice-speaker">
+        <path name="speaker-codec" />
+        <path name="mic-codec" />
+        <ctl name="SEC_MI2S_RX Voice Mixer VoiceMMode1" value="1" />
+        <ctl name="VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_3" value="1" />
+    </path>
+</mixer>

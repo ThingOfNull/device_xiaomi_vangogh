@@ -25,12 +25,14 @@
 /*
  * Frontend PCM IDs on the upstream "ZoomVangogh" card (card 0):
  *   hw:0,0 = MultiMedia1, hw:0,1 = MultiMedia2, hw:0,2 = MultiMedia3.
- * Playback goes to MultiMedia1, which the q6routing control
- * "SEC_MI2S_RX Audio Mixer MultiMedia1" routes to the CS35L41 speakers.
+ * Playback goes to MultiMedia1, which the q6routing mixer routes to the
+ * selected output (SEC_MI2S_RX -> CS35L41 speakers, RX_CODEC_DMA_RX_0 ->
+ * WCD9385 earpiece/headphones).  Capture uses MultiMedia2 fed from
+ * TX_CODEC_DMA_TX_3 (WCD9385 AMIC1).
  */
 #define PORT_MULTIMEDIA1 0
+#define PORT_MULTIMEDIA2 1
 #define PORT_INTERNAL_SPEAKER 1
-#define PORT_BUILTIN_MIC 3
 
 /* Minimum granularity - Arbitrary but small value */
 #define CODEC_BASE_FRAME_COUNT 32
@@ -70,8 +72,16 @@
 #define PLAYBACK_CODEC_SAMPLING_RATE 48000
 #define MIN_WRITE_SLEEP_US      5000
 
+/* Voice call (VoiceMMode1) PCM: 8 kHz mono S16_LE.  The q6voice frontend
+ * expects 2048..4096 byte periods inside an 8192 byte buffer. */
+#define VOICE_CODEC_SAMPLING_RATE 8000
+#define VOICE_PERIOD_SIZE 1024
+#define VOICE_PERIOD_COUNT 2
+
 #define SPEAKER_EQ_FILE "/vendor/etc/speaker_eq.fir"
 #define SPEAKER_MAX_EQ_LENGTH 512
+
+struct audio_route;
 
 struct alsa_audio_device {
     struct audio_hw_device hw_device;
@@ -82,6 +92,16 @@ struct alsa_audio_device {
     struct mixer *mixer;
     bool mic_mute;
     struct aec_t *aec;
+
+    int card;
+    struct audio_route *ar;
+    char current_path[32];      /* playback path currently applied, "" if none */
+    bool capture_path_active;
+    audio_mode_t mode;
+    bool voice_active;
+    audio_devices_t voice_devices;
+    struct pcm *voice_pcm_out;
+    struct pcm *voice_pcm_in;
 };
 
 struct alsa_stream_in {

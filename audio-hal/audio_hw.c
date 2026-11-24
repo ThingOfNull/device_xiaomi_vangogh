@@ -24,6 +24,7 @@
 #include <malloc.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -38,6 +39,7 @@
 #include <hardware/audio.h>
 
 #include <audio_effects/effect_aec.h>
+#include <audio_route/audio_route.h>
 #include <audio_utils/clock.h>
 #include <audio_utils/echo_reference.h>
 #include <audio_utils/resampler.h>
@@ -58,22 +60,31 @@ static int adev_get_microphones(const struct audio_hw_device* dev,
 static size_t out_get_buffer_size(const struct audio_stream* stream);
 
 /*
- * Default routing for the upstream "ZoomVangogh" sound card.
+ * Mixer routing for the upstream "ZoomVangogh" sound card.
  *
- * These are the same controls the bring-up recipe sets with tinymix:
- *   tinymix -D 0 "SEC_MI2S_RX Audio Mixer MultiMedia1" 1
- *   tinymix -D 0 "PCM Source" ASP
- *   tinymix -D 0 "Analog PCM Volume" 0
- *
- * They are applied once when the HAL is opened (card 0 is already registered by
- * then).  If a control is missing we log and continue: a partly routed card is
- * still better than failing HAL open.
+ * The controls live in the device tree mixer XML (installed as
+ * /vendor/etc/mixer_paths_vangogh.xml) and are applied through libaudioroute,
+ * so the routing can be inspected/changed without rebuilding the HAL:
+ *   - each output device selects one playback path ("speaker", "earpiece",
+ *     "headphones"); the path enables the matching q6routing frontend mixer
+ *     and the LPASS RX macro / WCD9385 controls,
+ *   - capture enables "handset-mic" on the TX macro + WCD9385 AMIC1 path,
+ *   - an active CS call selects "voice-earpiece"/"voice-speaker", which also
+ *     programs the q6voice (VoiceMMode1) RX/TX mixers.
  */
-#define ROUTE_MIXER_CONTROL "SEC_MI2S_RX Audio Mixer MultiMedia1"
-#define ROUTE_PCM_SOURCE_CONTROL "PCM Source"
-#define ROUTE_PCM_SOURCE_VALUE "ASP"
-#define ROUTE_ANALOG_VOLUME_CONTROL "Analog PCM Volume"
-#define ROUTE_ANALOG_VOLUME_VALUE 0
+#define MIXER_XML_PATH "/vendor/etc/mixer_paths_vangogh.xml"
+
+#define PATH_SPEAKER "speaker"
+#define PATH_EARPIECE "earpiece"
+#define PATH_HEADPHONES "headphones"
+#define PATH_HANDSET_MIC "handset-mic"
+#define PATH_VOICE_EARPIECE "voice-earpiece"
+#define PATH_VOICE_SPEAKER "voice-speaker"
+
+/* WCD9385 RX0 digital volume, -84..40 dB, used as the in-call volume. */
+#define VOICE_VOLUME_CONTROL "RX_RX0 Digital Volume"
+#define VOICE_VOLUME_MIN_DB (-84)
+#define VOICE_VOLUME_MAX_DB 0
 
 static void set_mixer_int_by_name(struct mixer *mixer, const char *name, int value) {
     unsigned int num_ctls = mixer_get_num_ctls(mixer);
@@ -98,30 +109,63 @@ static void set_mixer_int_by_name(struct mixer *mixer, const char *name, int val
     }
 }
 
-static void set_mixer_enum_by_name(struct mixer *mixer, const char *name, const char *value) {
-    unsigned int num_ctls = mixer_get_num_ctls(mixer);
-    bool found = false;
-    for (unsigned int i = 0; i < num_ctls; i++) {
-        struct mixer_ctl *ctl = mixer_get_ctl(mixer, i);
-        if (ctl == NULL || strcmp(mixer_ctl_get_name(ctl), name) != 0) {
-            continue;
-        }
-        found = true;
-        if (mixer_ctl_set_enum_by_string(ctl, value) != 0) {
-            ALOGE("%s: failed to set %s=%s", __func__, name, value);
-        }
+static const char *get_output_path(audio_devices_t devices) {
+    if (devices & AUDIO_DEVICE_OUT_EARPIECE) {
+        return PATH_EARPIECE;
     }
-    if (!found) {
-        ALOGW("%s: control \"%s\" not found", __func__, name);
-    } else {
-        ALOGI("%s: set \"%s\"=%s", __func__, name, value);
+    if (devices & (AUDIO_DEVICE_OUT_WIRED_HEADSET | AUDIO_DEVICE_OUT_WIRED_HEADPHONE)) {
+        return PATH_HEADPHONES;
     }
+    return PATH_SPEAKER;
 }
 
-static void adev_set_default_routing(struct mixer *mixer) {
-    set_mixer_int_by_name(mixer, ROUTE_MIXER_CONTROL, 1);
-    set_mixer_enum_by_name(mixer, ROUTE_PCM_SOURCE_CONTROL, ROUTE_PCM_SOURCE_VALUE);
-    set_mixer_int_by_name(mixer, ROUTE_ANALOG_VOLUME_CONTROL, ROUTE_ANALOG_VOLUME_VALUE);
+static const char *get_voice_path(audio_devices_t devices) {
+    if (devices & AUDIO_DEVICE_OUT_EARPIECE) {
+        return PATH_VOICE_EARPIECE;
+    }
+    return PATH_VOICE_SPEAKER;
+}
+
+/* must be called with adev->lock held */
+static void adev_apply_output_path(struct alsa_audio_device *adev, const char *path) {
+    if (adev->ar == NULL) {
+        return;
+    }
+    if (adev->current_path[0] != '\0' && strcmp(adev->current_path, path) == 0) {
+        return;
+    }
+    if (adev->current_path[0] != '\0') {
+        audio_route_reset_and_update_path(adev->ar, adev->current_path);
+    }
+    adev->current_path[0] = '\0';
+    if (audio_route_apply_and_update_path(adev->ar, path) != 0) {
+        ALOGE("%s: failed to apply path \"%s\"", __func__, path);
+        return;
+    }
+    strlcpy(adev->current_path, path, sizeof(adev->current_path));
+    ALOGI("%s: applied path \"%s\"", __func__, path);
+}
+
+/* must be called with adev->lock held */
+static void adev_apply_capture_path(struct alsa_audio_device *adev) {
+    if (adev->ar == NULL || adev->capture_path_active) {
+        return;
+    }
+    if (audio_route_apply_and_update_path(adev->ar, PATH_HANDSET_MIC) != 0) {
+        ALOGE("%s: failed to apply path \"%s\"", __func__, PATH_HANDSET_MIC);
+        return;
+    }
+    adev->capture_path_active = true;
+    ALOGI("%s: applied path \"%s\"", __func__, PATH_HANDSET_MIC);
+}
+
+/* must be called with adev->lock held */
+static void adev_reset_capture_path(struct alsa_audio_device *adev) {
+    if (adev->ar == NULL || !adev->capture_path_active) {
+        return;
+    }
+    audio_route_reset_and_update_path(adev->ar, PATH_HANDSET_MIC);
+    adev->capture_path_active = false;
 }
 
 static bool is_aec_input(const struct alsa_stream_in* in) {
@@ -153,6 +197,113 @@ static int get_audio_card(int direction, int port) {
     pcm_params_free(params);
 
     return card - 1;
+}
+
+/* Device number of the VoiceMMode1 frontend on 'card', or -1 if absent. */
+static int find_voice_pcm_device(int card) {
+    FILE *fp = fopen("/proc/asound/pcm", "r");
+    char line[256];
+    int device = -1;
+
+    if (fp == NULL) {
+        ALOGE("%s: cannot open /proc/asound/pcm: %s", __func__, strerror(errno));
+        return -1;
+    }
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        int line_card, line_device;
+        if (sscanf(line, "%d-%d:", &line_card, &line_device) != 2) {
+            continue;
+        }
+        if (line_card != card || strstr(line, "VoiceMMode1") == NULL) {
+            continue;
+        }
+        device = line_device;
+        break;
+    }
+    fclose(fp);
+    return device;
+}
+
+/* must be called with adev->lock held */
+static int start_voice_session(struct alsa_audio_device *adev) {
+    struct pcm_config config = {
+        .channels = 1,
+        .rate = VOICE_CODEC_SAMPLING_RATE,
+        .period_size = VOICE_PERIOD_SIZE,
+        .period_count = VOICE_PERIOD_COUNT,
+        .format = PCM_FORMAT_S16_LE,
+        .start_threshold = VOICE_PERIOD_SIZE,
+        .stop_threshold = 0,
+        .silence_threshold = 0,
+        .avail_min = VOICE_PERIOD_SIZE,
+    };
+    int device;
+
+    if (adev->voice_active) {
+        return 0;
+    }
+    device = find_voice_pcm_device(adev->card);
+    if (device < 0) {
+        ALOGE("%s: VoiceMMode1 frontend not found on card %d", __func__, adev->card);
+        return -ENODEV;
+    }
+
+    adev->voice_pcm_out = pcm_open(adev->card, device, PCM_OUT, &config);
+    if (adev->voice_pcm_out == NULL || !pcm_is_ready(adev->voice_pcm_out)) {
+        ALOGE("%s: cannot open VoiceMMode1 playback: %s", __func__,
+              adev->voice_pcm_out ? pcm_get_error(adev->voice_pcm_out) : "pcm_open failed");
+        goto error;
+    }
+    adev->voice_pcm_in = pcm_open(adev->card, device, PCM_IN, &config);
+    if (adev->voice_pcm_in == NULL || !pcm_is_ready(adev->voice_pcm_in)) {
+        ALOGE("%s: cannot open VoiceMMode1 capture: %s", __func__,
+              adev->voice_pcm_in ? pcm_get_error(adev->voice_pcm_in) : "pcm_open failed");
+        goto error;
+    }
+
+    /* q6voice only starts the MVM/CVP path once both directions are open. */
+    if (adev->voice_devices == AUDIO_DEVICE_NONE) {
+        /* No stream was opened for the call yet: calls default to the handset. */
+        adev->voice_devices = AUDIO_DEVICE_OUT_EARPIECE;
+    }
+    adev_apply_output_path(adev, get_voice_path(adev->voice_devices));
+    adev->voice_active = true;
+    ALOGI("%s: voice session started (pcm device %d, devices 0x%x)", __func__,
+          device, adev->voice_devices);
+    return 0;
+
+error:
+    if (adev->voice_pcm_in != NULL) {
+        pcm_close(adev->voice_pcm_in);
+        adev->voice_pcm_in = NULL;
+    }
+    if (adev->voice_pcm_out != NULL) {
+        pcm_close(adev->voice_pcm_out);
+        adev->voice_pcm_out = NULL;
+    }
+    return -ENODEV;
+}
+
+/* must be called with adev->lock held */
+static void stop_voice_session(struct alsa_audio_device *adev) {
+    if (adev->voice_pcm_in != NULL) {
+        pcm_close(adev->voice_pcm_in);
+        adev->voice_pcm_in = NULL;
+    }
+    if (adev->voice_pcm_out != NULL) {
+        pcm_close(adev->voice_pcm_out);
+        adev->voice_pcm_out = NULL;
+    }
+    if (!adev->voice_active) {
+        return;
+    }
+    if (adev->ar != NULL && adev->current_path[0] != '\0') {
+        audio_route_reset_and_update_path(adev->ar, adev->current_path);
+    }
+    adev->current_path[0] = '\0';
+    adev->voice_active = false;
+    adev->voice_devices = AUDIO_DEVICE_NONE;
+    ALOGI("%s: voice session stopped", __func__);
 }
 
 static void timestamp_adjust(struct timespec* ts, ssize_t frames, uint32_t sampling_rate) {
@@ -257,6 +408,12 @@ static int start_output_stream(struct alsa_stream_out *out)
     unsigned int pcm_retry_count = PCM_OPEN_RETRIES;
     int out_port = get_audio_output_port(out->devices);
     int out_card = get_audio_card(PCM_OUT, out_port);
+
+    /* Route MultiMedia1 to the current output device (speaker/earpiece/
+     * headphones).  During a CS call the voice path owns the mixer. */
+    if (!adev->voice_active) {
+        adev_apply_output_path(adev, get_output_path(out->devices));
+    }
 
     while (1) {
         out->pcm = pcm_open(out_card, out_port, PCM_OUT | PCM_MONOTONIC, &out->config);
@@ -378,6 +535,14 @@ static int out_set_parameters(struct audio_stream *stream, const char *kvpairs)
         if (((out->devices & AUDIO_DEVICE_OUT_ALL) != val) && (val != 0)) {
             out->devices &= ~AUDIO_DEVICE_OUT_ALL;
             out->devices |= val;
+            if (adev->mode == AUDIO_MODE_IN_CALL) {
+                adev->voice_devices = out->devices;
+                if (adev->voice_active) {
+                    adev_apply_output_path(adev, get_voice_path(adev->voice_devices));
+                }
+            } else if (!adev->voice_active) {
+                adev_apply_output_path(adev, get_output_path(out->devices));
+            }
         }
         pthread_mutex_unlock(&out->lock);
         pthread_mutex_unlock(&adev->lock);
@@ -517,10 +682,13 @@ static int start_input_stream(struct alsa_stream_in *in)
     struct alsa_audio_device *adev = in->dev;
     in->unavailable = true;
     unsigned int pcm_retry_count = PCM_OPEN_RETRIES;
-    int in_card = get_audio_card(PCM_IN, PORT_BUILTIN_MIC);
+    int in_card = get_audio_card(PCM_IN, PORT_MULTIMEDIA2);
+
+    /* Built-in mic: TX macro DEC0 -> ADC1 -> WCD9385 AMIC1. */
+    adev_apply_capture_path(adev);
 
     while (1) {
-        in->pcm = pcm_open(in_card, PORT_BUILTIN_MIC, PCM_IN | PCM_MONOTONIC, &in->config);
+        in->pcm = pcm_open(in_card, PORT_MULTIMEDIA2, PCM_IN | PCM_MONOTONIC, &in->config);
         if ((in->pcm != NULL) && pcm_is_ready(in->pcm)) {
             break;
         } else {
@@ -646,6 +814,7 @@ static int do_input_standby(struct alsa_stream_in *in)
         adev->active_input = NULL;
         in->standby = true;
     }
+    adev_reset_capture_path(adev);
     return 0;
 }
 
@@ -934,6 +1103,18 @@ static int adev_open_output_stream(struct audio_hw_device *dev,
     out->unavailable = false;
     out->devices = devices;
 
+    /* During a call the voice path follows the device of the newest stream. */
+    if (ladev->mode == AUDIO_MODE_IN_CALL) {
+        pthread_mutex_lock(&ladev->lock);
+        if (devices != AUDIO_DEVICE_NONE) {
+            ladev->voice_devices = devices;
+        }
+        if (ladev->voice_active) {
+            adev_apply_output_path(ladev, get_voice_path(ladev->voice_devices));
+        }
+        pthread_mutex_unlock(&ladev->lock);
+    }
+
     config->format = out_get_format(&out->stream.common);
     config->channel_mask = out_get_channels(&out->stream.common);
     config->sample_rate = out_get_sample_rate(&out->stream.common);
@@ -1005,8 +1186,22 @@ static int adev_init_check(const struct audio_hw_device *dev)
 
 static int adev_set_voice_volume(struct audio_hw_device *dev, float volume)
 {
-    ALOGV("adev_set_voice_volume: %f", volume);
-    return -ENOSYS;
+    struct alsa_audio_device *adev = (struct alsa_audio_device *)dev;
+    int db;
+
+    if (volume < 0.0f) {
+        volume = 0.0f;
+    } else if (volume > 1.0f) {
+        volume = 1.0f;
+    }
+    /* Volume index 0..1 maps linearly onto the RX0 digital volume. */
+    db = VOICE_VOLUME_MIN_DB + (int)(volume * (VOICE_VOLUME_MAX_DB - VOICE_VOLUME_MIN_DB));
+
+    ALOGV("adev_set_voice_volume: %f -> %d dB", volume, db);
+    pthread_mutex_lock(&adev->lock);
+    set_mixer_int_by_name(adev->mixer, VOICE_VOLUME_CONTROL, db);
+    pthread_mutex_unlock(&adev->lock);
+    return 0;
 }
 
 static int adev_set_master_volume(struct audio_hw_device *dev, float volume)
@@ -1035,8 +1230,19 @@ static int adev_get_master_mute(struct audio_hw_device *dev, bool *muted)
 
 static int adev_set_mode(struct audio_hw_device *dev, audio_mode_t mode)
 {
-    ALOGV("adev_set_mode: %d", mode);
-    return 0;
+    struct alsa_audio_device *adev = (struct alsa_audio_device *)dev;
+    int ret = 0;
+
+    ALOGI("adev_set_mode: %d", mode);
+    pthread_mutex_lock(&adev->lock);
+    adev->mode = mode;
+    if (mode == AUDIO_MODE_IN_CALL) {
+        ret = start_voice_session(adev);
+    } else {
+        stop_voice_session(adev);
+    }
+    pthread_mutex_unlock(&adev->lock);
+    return ret;
 }
 
 static int adev_set_mic_mute(struct audio_hw_device *dev, bool state)
@@ -1077,8 +1283,8 @@ static int adev_open_input_stream(struct audio_hw_device* dev, audio_io_handle_t
 
     struct alsa_audio_device *ladev = (struct alsa_audio_device *)dev;
 
-    int in_card = get_audio_card(PCM_IN, PORT_BUILTIN_MIC);
-    struct pcm_params* params = pcm_params_get(in_card, PORT_BUILTIN_MIC, PCM_IN);
+    int in_card = get_audio_card(PCM_IN, PORT_MULTIMEDIA2);
+    struct pcm_params* params = pcm_params_get(in_card, PORT_MULTIMEDIA2, PCM_IN);
     if (!params) {
         return -ENOSYS;
     }
@@ -1106,18 +1312,20 @@ static int adev_open_input_stream(struct audio_hw_device* dev, audio_io_handle_t
     in->stream.get_capture_position = in_get_capture_position;
     in->stream.get_active_microphones = in_get_active_microphones;
 
-    in->config.channels = CHANNEL_STEREO;
     if (source == AUDIO_SOURCE_ECHO_REFERENCE) {
+        in->config.channels = CHANNEL_STEREO;
         in->config.rate = PLAYBACK_CODEC_SAMPLING_RATE;
     } else {
+        /* q6asm capture is 16-bit; the WCD9385 captures one mic stream. */
+        in->config.channels = 1;
         in->config.rate = CAPTURE_CODEC_SAMPLING_RATE;
     }
-    in->config.format = PCM_FORMAT_S32_LE;
+    in->config.format = PCM_FORMAT_S16_LE;
     in->config.period_size = CAPTURE_PERIOD_SIZE;
     in->config.period_count = CAPTURE_PERIOD_COUNT;
 
     if (in->config.rate != config->sample_rate ||
-           audio_channel_count_from_in_mask(config->channel_mask) != CHANNEL_STEREO ||
+           audio_channel_count_from_in_mask(config->channel_mask) != in->config.channels ||
                in->config.format !=  pcm_format_from_audio_format(config->format) ) {
         config->format = in_get_format(&in->stream.common);
         config->channel_mask = in_get_channels(&in->stream.common);
@@ -1181,6 +1389,12 @@ static int adev_close(hw_device_t *device)
 
     struct alsa_audio_device *adev = (struct alsa_audio_device *)device;
     release_aec(adev->aec);
+    pthread_mutex_lock(&adev->lock);
+    stop_voice_session(adev);
+    pthread_mutex_unlock(&adev->lock);
+    if (adev->ar != NULL) {
+        audio_route_free(adev->ar);
+    }
     mixer_close(adev->mixer);
     free(device);
     return 0;
@@ -1226,14 +1440,24 @@ static int adev_open(const hw_module_t* module, const char* name,
     *device = &adev->hw_device.common;
 
     int out_card = get_audio_card(PCM_OUT, PORT_MULTIMEDIA1);
+    adev->card = out_card;
+    adev->mode = AUDIO_MODE_NORMAL;
+    adev->voice_devices = AUDIO_DEVICE_NONE;
+
     adev->mixer = mixer_open(out_card);
     if (!adev->mixer) {
         ALOGE("Unable to open the mixer, aborting.");
         goto error_1;
     }
 
-    /* Route MultiMedia1 -> SEC_MI2S_RX -> CS35L41 speakers. */
-    adev_set_default_routing(adev->mixer);
+    /* Routing comes from the device tree mixer XML; the paths themselves are
+     * applied per output device when a stream starts. */
+    adev->ar = audio_route_init(out_card, MIXER_XML_PATH);
+    if (adev->ar == NULL) {
+        /* Without the XML no path can be applied, but keep the HAL loaded so
+         * the failure shows up in logcat instead of breaking audio service. */
+        ALOGE("Unable to load %s, mixer routing will not work", MIXER_XML_PATH);
+    }
 
     pthread_mutex_lock(&adev->lock);
     if (init_aec(CAPTURE_CODEC_SAMPLING_RATE, NUM_AEC_REFERENCE_CHANNELS,
@@ -1246,6 +1470,9 @@ static int adev_open(const hw_module_t* module, const char* name,
     return 0;
 
 error_2:
+    if (adev->ar != NULL) {
+        audio_route_free(adev->ar);
+    }
     mixer_close(adev->mixer);
 error_1:
     free(adev);

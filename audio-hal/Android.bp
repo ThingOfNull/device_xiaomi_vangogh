@@ -12,8 +12,10 @@
 // (android.hardware.audio.service + android.hardware.audio@7.0-impl) because
 // libhardware resolves "audio.primary.<ro.hardware.audio.primary>".
 //
-// Playback uses card 0 / device 0 (MultiMedia1).  Mixer routing to the CS35L41
-// speakers is programmed by the HAL at open time; see adev_set_default_routing().
+// Playback uses card 0 / device 0 (MultiMedia1); capture uses device 1
+// (MultiMedia2).  Mixer routing comes from /vendor/etc/mixer_paths_vangogh.xml
+// (device/xiaomi/vangogh/audio) and is applied through libaudioroute per output
+// device and for CS calls; see the path defines in audio_hw.c.
 cc_library_shared {
     name: "audio_primary_vangogh",
     stem: "audio.primary.vangogh",
@@ -44,6 +46,7 @@ cc_library_shared {
 
     shared_libs: [
         "libaudioutils",
+        "libaudioroute",
         "libcutils",
         "liblog",
         "libtinyalsa",
