@@ -1259,18 +1259,20 @@ static int adev_get_master_mute(struct audio_hw_device *dev, bool *muted)
 static int adev_set_mode(struct audio_hw_device *dev, audio_mode_t mode)
 {
     struct alsa_audio_device *adev = (struct alsa_audio_device *)dev;
-    int ret = 0;
 
     ALOGI("adev_set_mode: %d", mode);
     pthread_mutex_lock(&adev->lock);
     adev->mode = mode;
     if (mode == AUDIO_MODE_IN_CALL) {
-        ret = start_voice_session(adev);
+        /* Failures are logged by start_voice_session(); a kernel without the
+         * q6voice frontend (see the voice HAL notes) only loses the call
+         * path, set_mode itself must not fail. */
+        start_voice_session(adev);
     } else {
         stop_voice_session(adev);
     }
     pthread_mutex_unlock(&adev->lock);
-    return ret;
+    return 0;
 }
 
 static int adev_set_mic_mute(struct audio_hw_device *dev, bool state)
