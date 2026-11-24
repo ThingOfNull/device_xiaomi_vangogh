@@ -1,0 +1,6 @@
+ro.debuggable=1
+ro.adb.secure=0
+ro.adb.secure.recovery=0
+debug.renderengine.backend=skiavk
+debug.hwui.renderer=skiavk
+ro.hardware.vulkan=freedreno

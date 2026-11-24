@@ -1,0 +1,142 @@
+#!/system/bin/sh
+# vangogh 7.3: modem + WiFi bring-up (replaces 4.19 rmt_storage/tftp_server/pd-mapper/qrtr-ns).
+# Log: /dev/vgmodem.log (tmpfs) and kmsg ("vgmodem:" lines).
+L=/dev/vgmodem.log
+log() { echo "vgmodem: $*" > /dev/kmsg; echo "$(cut -d' ' -f1 /proc/uptime) $*" >> $L; }
+M=/vendor/lib/modules/7.3
+P=/sys/module/firmware_class/parameters/path
+case "$(uname -r)" in 7.3*) ;; *) log "not a 7.3 kernel ($(uname -r)), exit"; exit 0;; esac
+log "start"
+# Goodix FOD fingerprint (out-of-tree goodix_fp, /root/vg-kmod): must exist before
+# vendor.fingerprint-default (class late_start) opens /dev/goodix_fp.
+insmod $M/goodix_fp.ko; log "insmod goodix_fp rc=$?"
+# vendor init.fingerprint.rc does chmod/chown /dev/goodix_fp "on init", before the
+# module exists; apply the same ownership now (HAL runs as user system).
+chown system:system /dev/goodix_fp; chmod 0666 /dev/goodix_fp
+setprop ctl.restart vendor.fingerprint-default; log "goodix_fp perms set, fingerprint HAL restarted"
+# make sure the 4.19 daemons are gone before taking QRTR ports
+for s in vendor.rmt_storage vendor.tftp_server vendor.pd_mapper vendor.qrtr-ns; do setprop ctl.stop $s; done
+sleep 1
+log "4.19 daemons: $(for s in rmt_storage tftp_server pd_mapper qrtr-ns; do echo -n "$s=$(getprop init.svc.vendor.$s) "; done)"
+# remoteproc numbering depends on which DSPs are enabled in DT (adsp may take
+# remoteproc0); always look them up by name.
+rp() { for r in /sys/class/remoteproc/remoteproc*; do [ "$(cat $r/name 2>/dev/null)" = "$1" ] && { echo $r; return; }; done; }
+MSS=$(rp modem); ADSP=$(rp adsp)
+log "remoteproc: modem=$MSS adsp=$ADSP"
+[ -n "$MSS" ] && echo disabled > $MSS/coredump 2>/dev/null
+# Legacy (4.19 ABI) fastrpc for the vendor libadsprpc/sscrpcd: /dev/adsprpc-smd.
+# Only on kernels built with CONFIG_QCOM_FASTRPC=n (no /dev/fastrpc-adsp driver);
+# must be loaded before ADSP boots so it binds the fastrpcglink-apps-dsp channel.
+if [ ! -d /sys/bus/rpmsg/drivers/qcom,fastrpc ]; then
+    insmod $M/adsprpc_legacy.ko adsp_remoteheap_vmid=22,37; log "insmod adsprpc_legacy (vmid=22,37) rc=$?"
+fi
+# ADSP firmware lives in /vendor/firmware_mnt/image, which is not mounted yet when
+# the kernel tries to auto-boot it (~1 s, -ENOENT).  Start it now that /vendor is up.
+if [ -n "$ADSP" ] && [ "$(cat $ADSP/state)" = offline ]; then
+    echo start > $ADSP/state 2>/dev/null; log "adsp start rc=$? state=$(cat $ADSP/state)"
+fi
+# Firmware search path: the kernel only tries firmware_class.path plus
+# /lib/firmware (no firmware_mnt fallback).  Modem/ADSP firmware is on the
+# read-only /vendor/firmware_mnt/image, while the 7.3 IPA/ath10k/QCA-BT files
+# live in /vendor/firmware.  Build a symlink root on /data covering both trees
+# and point the param at it for the rest of the boot, so that a later hci0
+# power-on (btqca re-requests qca/*.tlv) or a remoteproc restart still finds
+# its firmware.  (2026-11-24: with the old temporary path+restore, the second
+# hci0 open failed "Direct firmware load for qca/crbtfw32.tlv failed -2".)
+FWROOT=/data/vendor/fwroot
+mkdir -p $FWROOT
+rm -f $FWROOT/* 2>/dev/null
+for f in /vendor/firmware_mnt/image/*; do [ -e "$f" ] && ln -s "$f" "$FWROOT/$(basename "$f")"; done
+for f in /vendor/firmware/*; do [ -e "$f" ] && ln -s "$f" "$FWROOT/$(basename "$f")"; done
+OLD=$(cat $P); echo -n $FWROOT > $P; log "firmware path=$FWROOT (old=$OLD)"
+insmod $M/ipa.ko; log "insmod ipa rc=$?"
+mkdir -p /data/vendor/tmp/tqftpserv
+(while true; do /vendor/bin/vg-tqftpserv; log "tqftpserv exit=$?"; sleep 1; done) </dev/null >/dev/null 2>&1 &
+(while true; do /vendor/bin/vg-rmtfs -r -P -o /dev/block/by-name -s; log "rmtfs exit=$?"; sleep 1; done) </dev/null >/dev/null 2>&1 &
+i=0
+while ! grep -q "running" $MSS/state 2>/dev/null; do
+    i=$((i+1)); [ $i -gt 60 ] && { log "modem not running after 30s: $(cat $MSS/state)"; break; }
+    sleep 0.5
+done
+log "modem($MSS)=$(cat $MSS/state)"
+# 2026-11-24 fp2: with ADSP enabled the first auto-boot of the modem hit
+# "qcom_q6v5_pas 4080000.remoteproc: start timed out" (-110) once; a manual
+# restart a minute later came up in <1 s.  Retry once (root cause still open).
+if [ "$(cat $MSS/state)" = offline ]; then
+    echo start > $MSS/state 2>/dev/null; log "modem retry rc=$?"
+    i=0; while ! grep -q running $MSS/state && [ $i -lt 40 ]; do i=$((i+1)); sleep 0.5; done
+    log "modem after retry=$(cat $MSS/state)"
+fi
+sleep 8
+# Keep firmware_class.path on the $FWROOT symlink farm: ath10k (WCN3990) and
+# btqca (crbtfw32.tlv/crnv32.bin) are loaded by later kernel workqueues, and
+# restoring the old path made the phase-2 hci0 open fail -2 on 2026-11-24.
+log "firmware path stays=$FWROOT"
+# rfkill must be loaded exactly once, with its default state (unblocked).
+# The module param default_state is the desired RF state, not a "blocked"
+# flag: net/rfkill/core.c rfkill_init() calls
+#   rfkill_update_global_state(RFKILL_TYPE_ALL, !rfkill_default_state)
+# so default_state=1 (the default) -> unblocked, default_state=0 -> ALL
+# devices soft-blocked.  Loading with default_state=0 (tried 2026-11-24)
+# blocks hci0 (HCI_RFKILLED -> hci_power_on closes it after the QCA setup,
+# then HCIDEVUP returns ERFKILL) and phy0 (WiFi).  Plain insmod keeps both
+# unblocked; load it before bluetooth.ko so hci0 registers onto an
+# unblocked global state.
+insmod $M/rfkill.ko; log "insmod rfkill (default unblocked) rc=$? soft=$(cat /sys/class/rfkill/rfkill0/soft 2>/dev/null)"
+for m in libarc4 cfg80211 mac80211 ath ath10k_core ath10k_snoc; do
+    insmod $M/$m.ko; log "insmod $m rc=$?"
+done
+# Bluetooth: WCN3990 (Cherokee) on QUPv3 SE5 uart5.  The kernel requests
+# qca/crbtfw32.tlv + qca/crnv32.bin, so the search path must be the
+# $FWROOT symlink farm over /vendor/firmware (set above).  rfkill (loaded
+# above, exactly once) must
+# exist before bluetooth.ko registers hci0, otherwise the per-type global
+# state is applied after registration and hci0 comes up rfkill-blocked
+# (HCI_RFKILLED) and closes right after the QCA setup.
+for m in kpp ecc ecdh_generic bluetooth btqca btbcm hci_uart; do
+    insmod $M/$m.ko; log "insmod $m rc=$?"
+done
+i=0
+while [ ! -e /sys/class/bluetooth/hci0 ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 0.5; done
+if [ -e /sys/class/bluetooth/hci0 ]; then
+    log "bt: hci0 present rfkill_state=$(cat /sys/class/bluetooth/hci0/rfkill*/state 2>/dev/null) rfkill_soft=$(cat /sys/class/bluetooth/hci0/rfkill*/soft 2>/dev/null) power_on_close=$(dmesg | grep -c 'DIAG power_on close') fw=$(dmesg | grep -m1 'QCA FW build' | sed 's/.*hci0: //')"
+else
+    log "bt: hci0 MISSING"
+fi
+i=0
+while [ ! -e /sys/class/net/wlan0 ]; do
+    i=$((i+1)); [ $i -gt 60 ] && { log "wlan0 not present after 30s"; break; }
+    sleep 0.5
+done
+[ -e /sys/class/net/wlan0 ] && { insmod $M/wlan.ko; log "insmod wlan(compat) rc=$?"; }
+# The vendor WiFi HAL loads the "driver" by writing ON to /dev/wlan (wlan compat module),
+# which only succeeds once wlan0 exists.  Start the HAL only now: if it starts earlier,
+# system_server's auto-enable fails 3x and WifiSelfRecovery disables WiFi for the boot.
+# wificond is started by init before cfg80211 is loaded (modules come from vendor after
+# modem up), so its nl80211 family lookup is stale and every createClientInterface
+# times out after 8 s (2 x 4 s netlink waits) -> "Failed to setup iface in wificond".
+# Restart it now that nl80211 exists (verified 2026-11-24 wf4: enable/scan/connect OK).
+setprop ctl.restart wificond; log "restart wificond"
+# servicemanager may already have lazily started the HAL (ctl.interface_start) before
+# wlan0 existed; restart it so it re-probes the now-present driver.
+setprop ctl.restart vendor.wifi_hal_legacy; log "restart vendor.wifi_hal_legacy"
+# If system_server's boot-time enable already failed (WifiSelfRecovery disables WiFi
+# until the next toggle), re-apply the user's saved setting once the stack is ready.
+if [ "$(settings get global wifi_on 2>/dev/null)" = "1" ]; then
+    i=0
+    while [ "$(getprop sys.boot_completed)" != "1" ] && [ $i -lt 120 ]; do i=$((i+1)); sleep 1; done
+    sleep 3
+    if cmd wifi status 2>/dev/null | grep -q "Wifi is disabled"; then
+        cmd wifi set-wifi-enabled enabled; log "re-enabled wifi (wifi_on=1, rc=$?)"
+    fi
+    # ath10k (WCN3990) has no PNO/sched_scan: with the screen off the framework
+    # never scans (PnoScanListener onFailure -3), so saved networks are not joined
+    # until the screen turns on.  Auto-join does act on any single-scan result,
+    # so request a few explicit scans (bounded, ~60 s) until associated.
+    i=0
+    while [ $i -lt 6 ] && ! cmd wifi status 2>/dev/null | grep -q "Wifi is connected"; do
+        cmd wifi start-scan >/dev/null 2>&1; i=$((i+1)); sleep 10
+    done
+    log "wifi after $i boot scans: $(cmd wifi status 2>/dev/null | grep -m1 -oE 'Wifi is (connected|not connected|disabled)')"
+fi
+log "done wlan0=$([ -e /sys/class/net/wlan0 ] && echo yes || echo no)"

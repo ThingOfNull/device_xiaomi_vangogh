@@ -1,0 +1,8 @@
+service vgsh /vendor/bin/vgsh.sh
+    class core
+    user root
+    group root
+    oneshot
+
+on early-fs
+    start vgsh

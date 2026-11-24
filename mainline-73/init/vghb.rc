@@ -1,0 +1,8 @@
+service vghb /vendor/bin/vghb.sh
+    class core
+    user root
+    group root
+    oneshot
+
+on early-fs
+    start vghb

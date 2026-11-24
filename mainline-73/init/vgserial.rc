@@ -1,0 +1,8 @@
+service vgserial /vendor/bin/vgserial.sh
+    class core
+    user root
+    group root
+    oneshot
+
+on late-fs
+    start vgserial

@@ -1,0 +1,22 @@
+# vangogh 7.3 modem/WiFi bring-up. The 4.19 daemons below conflict with the 7.3
+# kernel (rmt_storage takes QRTR port 14; pd-mapper and qrtr-ns are in-kernel).
+service vgmodem /vendor/bin/vgmodem.sh
+    class core
+    user root
+    group root
+    oneshot
+    disabled
+
+# class core starts these at "on boot" (after post-fs-data), so stop them
+# whenever they come up rather than only once.
+on property:init.svc.vendor.rmt_storage=running
+    stop vendor.rmt_storage
+on property:init.svc.vendor.tftp_server=running
+    stop vendor.tftp_server
+on property:init.svc.vendor.pd_mapper=running
+    stop vendor.pd_mapper
+on property:init.svc.vendor.qrtr-ns=running
+    stop vendor.qrtr-ns
+
+on boot
+    start vgmodem

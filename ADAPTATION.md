@@ -8,6 +8,9 @@ Snapdragon 765G), adapted to run **LineageOS 23.2 (Android 16)** on the
 
 - `lineage-23.2-4.19` — Android 16 (LineageOS 23.2) + 4.19 vendor kernel.
 - `main` mirrors it.
+- `mainline-73` — Android 16 (LineageOS 23.2) + 7.3 mainline kernel（预编译
+  `prebuilt-73/`，不生成 dtbo）。原先 vendor.img debugfs 注入链已收回源码，
+  逐项对照与原脚本见 `/mnt/i/Android/SOURCE-MIGRATION-73.md`。
 
 Related repositories:
 
