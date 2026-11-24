@@ -1,0 +1,9 @@
+# [mainline-73] Camera provider bring-up for the libcamera HAL (ADR-001).
+#
+# The vendor init file for this service (copied from the QTI blob) carries
+# "disabled" during the 7.3 bring-up.  Nothing is removed from the vendor
+# partition: this file only asks init to start the existing service, whose
+# passthrough implementation loads hw_get_module("camera") ->
+# /vendor/lib64/hw/camera.libcamera_hal.so (ro.hardware.camera=libcamera_hal).
+on boot
+    start vendor.camera-provider-2-4

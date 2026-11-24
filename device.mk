@@ -48,6 +48,33 @@ PRODUCT_PACKAGES += \
     libMegviiFacepp-0.5.2 \
     libmegface
 
+# [mainline-73] Camera HAL: libcamera (upstream v0.6.0) + software ISP on the
+# upstream CAMSS/V4L2 stack, replacing the crashing vendor CamX provider
+# (ADR-001).  The CamX blobs stay on the vendor partition; only the HAL
+# selection changes:
+#   - the legacy HIDL provider impl loads hw_get_module("camera") ->
+#     camera.<ro.hardware.camera>.so
+#   - libcamera's Android mm backend allocates its internal buffers through
+#     gralloc0 -> gralloc.<ro.hardware.gralloc>.so (minigbm, same driver as
+#     the AIDL allocator/mapper used by the display stack).
+# The vendor rc leaves vendor.camera-provider-2-4 disabled; camera-libcamera.rc
+# starts it explicitly.
+PRODUCT_PACKAGES += \
+    libcamera \
+    libcamera-base \
+    camera.libcamera_hal \
+    ipa_soft_simple \
+    cam \
+    libcamera_camera_hal_yaml \
+    gralloc.minigbm
+
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.hardware.camera=libcamera_hal \
+    ro.hardware.gralloc=minigbm
+
+PRODUCT_COPY_FILES += \
+    device/xiaomi/vangogh/camera/init/camera-libcamera.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/camera-libcamera.rc
+
 # Overlays
 DEVICE_PACKAGE_OVERLAYS += \
     $(LOCAL_PATH)/overlay \
