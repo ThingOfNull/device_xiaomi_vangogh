@@ -127,6 +127,15 @@ static const char *get_voice_path(audio_devices_t devices) {
     return PATH_VOICE_SPEAKER;
 }
 
+/* Devices that select a voice path.  Telephony Tx is only the policy's proxy
+ * for the downlink and must not override the user-selected communication
+ * device. */
+static bool is_voice_output_device(audio_devices_t devices) {
+    return (devices & (AUDIO_DEVICE_OUT_EARPIECE | AUDIO_DEVICE_OUT_SPEAKER |
+                       AUDIO_DEVICE_OUT_WIRED_HEADSET |
+                       AUDIO_DEVICE_OUT_WIRED_HEADPHONE)) != 0;
+}
+
 /* must be called with adev->lock held */
 static void adev_apply_output_path(struct alsa_audio_device *adev, const char *path) {
     if (adev->ar == NULL) {
@@ -249,6 +258,16 @@ static int start_voice_session(struct alsa_audio_device *adev) {
         return -ENODEV;
     }
 
+    if (adev->voice_devices == AUDIO_DEVICE_NONE) {
+        /* No stream was opened for the call yet: calls default to the handset. */
+        adev->voice_devices = AUDIO_DEVICE_OUT_EARPIECE;
+    }
+
+    /* q6voice latches the RX/TX AFE ports when the CVP session starts (the
+     * second substream open), so the voice path must be applied before the
+     * PCMs are opened. */
+    adev_apply_output_path(adev, get_voice_path(adev->voice_devices));
+
     adev->voice_pcm_out = pcm_open(adev->card, device, PCM_OUT, &config);
     if (adev->voice_pcm_out == NULL || !pcm_is_ready(adev->voice_pcm_out)) {
         ALOGE("%s: cannot open VoiceMMode1 playback: %s", __func__,
@@ -263,11 +282,6 @@ static int start_voice_session(struct alsa_audio_device *adev) {
     }
 
     /* q6voice only starts the MVM/CVP path once both directions are open. */
-    if (adev->voice_devices == AUDIO_DEVICE_NONE) {
-        /* No stream was opened for the call yet: calls default to the handset. */
-        adev->voice_devices = AUDIO_DEVICE_OUT_EARPIECE;
-    }
-    adev_apply_output_path(adev, get_voice_path(adev->voice_devices));
     adev->voice_active = true;
     ALOGI("%s: voice session started (pcm device %d, devices 0x%x)", __func__,
           device, adev->voice_devices);
@@ -282,6 +296,11 @@ error:
         pcm_close(adev->voice_pcm_out);
         adev->voice_pcm_out = NULL;
     }
+    /* Drop the voice path so the next normal stream re-applies its own. */
+    if (adev->ar != NULL && adev->current_path[0] != '\0') {
+        audio_route_reset_and_update_path(adev->ar, adev->current_path);
+    }
+    adev->current_path[0] = '\0';
     return -ENODEV;
 }
 
@@ -305,6 +324,22 @@ static void stop_voice_session(struct alsa_audio_device *adev) {
     adev->voice_active = false;
     adev->voice_devices = AUDIO_DEVICE_NONE;
     ALOGI("%s: voice session stopped", __func__);
+}
+
+/* must be called with adev->lock held */
+static void adev_update_voice_device(struct alsa_audio_device *adev,
+                                     audio_devices_t devices) {
+    if (!is_voice_output_device(devices) || adev->voice_devices == devices) {
+        return;
+    }
+    adev->voice_devices = devices;
+    if (adev->voice_active) {
+        /* The running CVP session keeps the ports it was started with, so
+         * reprogram them by restarting the session on the new device. */
+        stop_voice_session(adev);
+        adev->voice_devices = devices;
+        start_voice_session(adev);
+    }
 }
 
 static void timestamp_adjust(struct timespec* ts, ssize_t frames, uint32_t sampling_rate) {
@@ -537,10 +572,7 @@ static int out_set_parameters(struct audio_stream *stream, const char *kvpairs)
             out->devices &= ~AUDIO_DEVICE_OUT_ALL;
             out->devices |= val;
             if (adev->mode == AUDIO_MODE_IN_CALL) {
-                adev->voice_devices = out->devices;
-                if (adev->voice_active) {
-                    adev_apply_output_path(adev, get_voice_path(adev->voice_devices));
-                }
+                adev_update_voice_device(adev, out->devices);
             } else if (!adev->voice_active) {
                 adev_apply_output_path(adev, get_output_path(out->devices));
             }
@@ -1107,12 +1139,7 @@ static int adev_open_output_stream(struct audio_hw_device *dev,
     /* During a call the voice path follows the device of the newest stream. */
     if (ladev->mode == AUDIO_MODE_IN_CALL) {
         pthread_mutex_lock(&ladev->lock);
-        if (devices != AUDIO_DEVICE_NONE) {
-            ladev->voice_devices = devices;
-        }
-        if (ladev->voice_active) {
-            adev_apply_output_path(ladev, get_voice_path(ladev->voice_devices));
-        }
+        adev_update_voice_device(ladev, devices);
         pthread_mutex_unlock(&ladev->lock);
     }
 
