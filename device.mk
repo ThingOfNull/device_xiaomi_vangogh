@@ -27,6 +27,18 @@ PRODUCT_AAPT_PREF_CONFIG := xxhdpi
 PRODUCT_COPY_FILES += \
     $(call find-copy-subdir-files,*,$(LOCAL_PATH)/audio/,$(TARGET_COPY_OUT_VENDOR)/etc)
 
+# [mainline-73] Primary audio HAL for the upstream "ZoomVangogh" ASoC card.
+# The vendor 4.19 QTI audio.primary.lito knows nothing about the upstream
+# q6asm/q6routing controls, so it is replaced by a tinyalsa HAL derived from
+# device/linaro/dragonboard/audio.  libhardware resolves
+# audio.primary.<ro.hardware.audio.primary> before audio.primary.lito, so the
+# vendor blob stays on the partition but is never selected.
+PRODUCT_PACKAGES += \
+    audio_primary_vangogh
+
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.hardware.audio.primary=vangogh
+
 # Boot animation
 TARGET_SCREEN_HEIGHT := 2400
 TARGET_SCREEN_WIDTH := 1080

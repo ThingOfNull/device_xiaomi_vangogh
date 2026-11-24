@@ -1,0 +1,55 @@
+//
+// Copyright (C) 2026 The LineageOS Project
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+// Legacy (audio_hw_device API 2.0) primary audio HAL for the upstream
+// "ZoomVangogh" ASoC sound card.
+//
+// Derived from device/linaro/dragonboard/audio (Apache-2.0, The Android Open
+// Source Project).  It is loaded by the AOSP HIDL audio HAL
+// (android.hardware.audio.service + android.hardware.audio@7.0-impl) because
+// libhardware resolves "audio.primary.<ro.hardware.audio.primary>".
+//
+// Playback uses card 0 / device 0 (MultiMedia1).  Mixer routing to the CS35L41
+// speakers is programmed by the HAL at open time; see adev_set_default_routing().
+cc_library_shared {
+    name: "audio_primary_vangogh",
+    stem: "audio.primary.vangogh",
+
+    vendor: true,
+    relative_install_path: "hw",
+    // android.hardware.audio.service is built with compile_multilib "prefer32"
+    // (android_hardware_audio.run_64bit is not set), so the legacy HAL module is
+    // dlopen()ed by a 32-bit process and must exist under /vendor/lib/hw.
+    // Build both ABIs so either service bitness works.
+    compile_multilib: "both",
+
+    srcs: [
+        "audio_aec.c",
+        "audio_hw.c",
+        "fifo_wrapper.cpp",
+        "fir_filter.c",
+    ],
+
+    include_dirs: [
+        "external/tinyalsa/include",
+    ],
+
+    header_libs: [
+        "libaudioeffects",
+        "libhardware_headers",
+    ],
+
+    shared_libs: [
+        "libaudioutils",
+        "libcutils",
+        "liblog",
+        "libtinyalsa",
+    ],
+
+    cflags: [
+        "-Wno-unused-parameter",
+    ],
+}
