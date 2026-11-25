@@ -34,7 +34,8 @@ PRODUCT_COPY_FILES += \
 # audio.primary.<ro.hardware.audio.primary> before audio.primary.lito, so the
 # vendor blob stays on the partition but is never selected.
 PRODUCT_PACKAGES += \
-    audio_primary_vangogh
+    audio_primary_vangogh \
+    libaudioroute
 
 PRODUCT_VENDOR_PROPERTIES += \
     ro.hardware.audio.primary=vangogh
