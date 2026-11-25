@@ -35,6 +35,12 @@ fi
 if [ -n "$ADSP" ] && [ "$(cat $ADSP/state)" = offline ]; then
     echo start > $ADSP/state 2>/dev/null; log "adsp start rc=$? state=$(cat $ADSP/state)"
 fi
+# Voice call DAIs (q6voice, ADR-027): the sound card DT links VoiceMMode1 to
+# q6voicedai, so snd-sm8250 stays deferred -- no sound card at all, media
+# included -- until these are loaded.  Dependency order.
+for m in q6voice-common q6mvm q6cvs q6cvp q6voice q6voice-dai; do
+    insmod $M/$m.ko; log "insmod $m rc=$?"
+done
 # Firmware search path: the kernel only tries firmware_class.path plus
 # /lib/firmware (no firmware_mnt fallback).  Modem/ADSP firmware is on the
 # read-only /vendor/firmware_mnt/image, while the 7.3 IPA/ath10k/QCA-BT files

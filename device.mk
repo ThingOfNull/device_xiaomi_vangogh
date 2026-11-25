@@ -104,7 +104,8 @@ VANGOGH_73_DIR := $(LOCAL_PATH)/mainline-73
 # （make-vendor-l23-wifi8.sh / wifi15）。
 VANGOGH_73_MODULES := \
     adsprpc_legacy ath10k_core ath10k_snoc ath bluetooth btbcm btqca cfg80211 \
-    ecc ecdh_generic goodix_fp hci_uart ipa kpp libarc4 mac80211 rfkill wlan
+    ecc ecdh_generic goodix_fp hci_uart ipa kpp libarc4 mac80211 rfkill wlan \
+    q6voice-common q6mvm q6cvs q6cvp q6voice q6voice-dai
 
 # WCN3990 WiFi/BT 固件与调制解调器/QMI 用户态（make-vendor-l23-wifi8.sh）。
 PRODUCT_COPY_FILES += \
