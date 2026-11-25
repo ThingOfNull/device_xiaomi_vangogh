@@ -7,6 +7,20 @@ service vgmodem /vendor/bin/vgmodem.sh
     oneshot
     disabled
 
+# Remote storage / TFTP servers for the modem (started by vgmodem.sh once the
+# firmware path and IPA are set up).  Plain services, so init restarts them.
+service vg-tqftpserv /vendor/bin/vg-tqftpserv
+    class core
+    user root
+    group root
+    disabled
+
+service vg-rmtfs /vendor/bin/vg-rmtfs -r -P -o /dev/block/by-name -s
+    class core
+    user root
+    group root
+    disabled
+
 # class core starts these at "on boot" (after post-fs-data), so stop them
 # whenever they come up rather than only once.
 on property:init.svc.vendor.rmt_storage=running

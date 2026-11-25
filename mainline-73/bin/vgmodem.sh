@@ -41,6 +41,15 @@ fi
 for m in q6voice-common q6mvm q6cvs q6cvp q6voice q6voice-dai; do
     insmod $M/$m.ko; log "insmod $m rc=$?"
 done
+# The audio HAL (class hal) starts before the card exists and aborts; once
+# card0 is registered, restart it (onrestart restarts audioserver).
+i=0
+while [ ! -e /proc/asound/card0/id ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 0.5; done
+if [ -e /proc/asound/card0/id ]; then
+    setprop ctl.restart vendor.audio-hal; log "card0 $(cat /proc/asound/card0/id) up, restart vendor.audio-hal"
+else
+    log "card0 missing after 10s"
+fi
 # Firmware search path: the kernel only tries firmware_class.path plus
 # /lib/firmware (no firmware_mnt fallback).  Modem/ADSP firmware is on the
 # read-only /vendor/firmware_mnt/image, while the 7.3 IPA/ath10k/QCA-BT files
@@ -57,8 +66,10 @@ for f in /vendor/firmware/*; do [ -e "$f" ] && ln -s "$f" "$FWROOT/$(basename "$
 OLD=$(cat $P); echo -n $FWROOT > $P; log "firmware path=$FWROOT (old=$OLD)"
 insmod $M/ipa.ko; log "insmod ipa rc=$?"
 mkdir -p /data/vendor/tmp/tqftpserv
-(while true; do /vendor/bin/vg-tqftpserv; log "tqftpserv exit=$?"; sleep 1; done) </dev/null >/dev/null 2>&1 &
-(while true; do /vendor/bin/vg-rmtfs -r -P -o /dev/block/by-name -s; log "rmtfs exit=$?"; sleep 1; done) </dev/null >/dev/null 2>&1 &
+# Run as init services (vgmodem.rc): init kills the whole process group of a
+# oneshot service when it exits, so daemons forked from here die with it.
+setprop ctl.start vg-tqftpserv; log "start vg-tqftpserv"
+setprop ctl.start vg-rmtfs; log "start vg-rmtfs"
 i=0
 while ! grep -q "running" $MSS/state 2>/dev/null; do
     i=$((i+1)); [ $i -gt 60 ] && { log "modem not running after 30s: $(cat $MSS/state)"; break; }
