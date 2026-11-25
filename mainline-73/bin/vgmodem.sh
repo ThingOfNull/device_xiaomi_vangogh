@@ -14,6 +14,34 @@ insmod $M/goodix_fp.ko; log "insmod goodix_fp rc=$?"
 # module exists; apply the same ownership now (HAL runs as user system).
 chown system:system /dev/goodix_fp; chmod 0666 /dev/goodix_fp
 setprop ctl.restart vendor.fingerprint-default; log "goodix_fp perms set, fingerprint HAL restarted"
+# Camera (ADR-040): CAMSS/CCI/sensors are modules here, so without this nothing
+# exists at boot and libcamera (behind vendor.camera-provider-2-4) enumerates
+# zero cameras.  Dependency order: media core -> vb2 -> v4l2 helper modules ->
+# CCI/clock/regulators -> sensors -> camss (its async notifier completes once
+# both enabled sensors have bound and then creates the sensor<->CSIPHY links
+# and the /dev/v4l-subdev* nodes).  ov48b2q is disabled in the DT (never ACKs)
+# and is deliberately not loaded.
+for m in system_heap cma_heap \
+         mc videodev videobuf2-common videobuf2-memops videobuf2-v4l2 \
+         videobuf2-dma-sg v4l2-async v4l2-fwnode v4l2-cci i2c-qcom-cci \
+         camcc-sm7250 qcom-pm8008 qcom-pm8008-regulator ov8856 ov16a1q \
+         qcom-camss; do
+    insmod $M/$m.ko; log "insmod $m rc=$?"
+done
+# libcamera allocates internal buffers from a dma-heap (DmaBufAllocator opens
+# /dev/dma_heap/<heap> O_RDWR).  The 7.3 heaps come from the modules above
+# (kernel default 0440 system:system; AOSP ueventd would make system 0444,
+# still not writable).  The provider runs as user cameraserver, group camera,
+# so hand the nodes to system:camera 0660 like /dev/video*.
+for h in /dev/dma_heap/*; do chown system:camera "$h"; chmod 0660 "$h"; done
+log "dma_heap: $(ls /dev/dma_heap 2>/dev/null | tr '\n' ' ')"
+# The provider is started by camera-libcamera.rc "on boot" as well, which can
+# race module loading; restart it once the media device exists so the HAL
+# re-enumerates with the sensors present.
+i=0
+while [ ! -e /dev/media0 ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 0.5; done
+setprop ctl.restart vendor.camera-provider-2-4
+log "camera: media0=$([ -e /dev/media0 ] && echo yes || echo no) subdevs=$(ls /dev/v4l-subdev* 2>/dev/null | wc -l), provider restarted"
 # make sure the 4.19 daemons are gone before taking QRTR ports
 for s in vendor.rmt_storage vendor.tftp_server vendor.pd_mapper vendor.qrtr-ns; do setprop ctl.stop $s; done
 sleep 1

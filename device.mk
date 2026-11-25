@@ -67,6 +67,7 @@ PRODUCT_PACKAGES += \
     ipa_soft_simple \
     cam \
     libcamera_camera_hal_yaml \
+    libcamera_ipa_soft_simple_yaml \
     gralloc.minigbm
 
 PRODUCT_VENDOR_PROPERTIES += \
@@ -106,7 +107,14 @@ VANGOGH_73_DIR := $(LOCAL_PATH)/mainline-73
 VANGOGH_73_MODULES := \
     adsprpc_legacy ath10k_core ath10k_snoc ath bluetooth btbcm btqca cfg80211 \
     ecc ecdh_generic goodix_fp hci_uart ipa kpp libarc4 mac80211 rfkill wlan \
-    q6voice-common q6mvm q6cvs q6cvp q6voice q6voice-dai
+    q6voice-common q6mvm q6cvs q6cvp q6voice q6voice-dai \
+    system_heap cma_heap \
+    mc videodev videobuf2-common videobuf2-memops videobuf2-v4l2 \
+    videobuf2-dma-sg v4l2-async v4l2-fwnode v4l2-cci i2c-qcom-cci \
+    camcc-sm7250 qcom-pm8008 qcom-pm8008-regulator ov8856 ov16a1q qcom-camss
+
+# Camera modules (ADR-040): loaded at boot by vgmodem.sh before the libcamera
+# HAL probes /dev/media0.  ov48b2q is disabled in the DT (never ACKs on CCI0).
 
 # WCN3990 WiFi/BT 固件与调制解调器/QMI 用户态（make-vendor-l23-wifi8.sh）。
 PRODUCT_COPY_FILES += \
