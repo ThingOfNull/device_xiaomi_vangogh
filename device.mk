@@ -136,6 +136,17 @@ PRODUCT_COPY_FILES += \
     $(VANGOGH_73_DIR)/init/android.hardware.wifi-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/android.hardware.wifi-service.rc \
     $(VANGOGH_73_DIR)/init/android.hardware.bluetooth@1.0-service-qti.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/android.hardware.bluetooth@1.0-service-qti.rc
 
+# 4.19 vendor 服务在 7.3 上无法工作（缺库/缺 4.19 专有内核接口），rc 置 disabled
+# 以停止崩溃重启循环。对应 blob 行已在 sm7250-common/proprietary-files.txt 加 '-'
+# 前缀，并从 vendor/xiaomi/sm7250-common/sm7250-common-vendor.mk 删除复制行。
+# 理由与恢复条件见 TECH_DEBT.md。
+PRODUCT_COPY_FILES += \
+    $(VANGOGH_73_DIR)/init/cnd.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/cnd.rc \
+    $(VANGOGH_73_DIR)/init/feature_enabler_client.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/feature_enabler_client.rc \
+    $(VANGOGH_73_DIR)/init/vendor.display.color@1.0-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.display.color@1.0-service.rc \
+    $(VANGOGH_73_DIR)/init/vendor.qti.adsprpc-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.qti.adsprpc-service.rc \
+    $(VANGOGH_73_DIR)/init/vendor.qti.cdsprpc-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.qti.cdsprpc-service.rc
+
 # H2 ramdisk 独有项（对比 /root/vangogh-mainline-73/h2-ramdisk.cpio.gz 得出，
 # 见 SOURCE-MIGRATION-73.md「ramdisk 差异」）：
 #  - adb_debug.prop + force_debuggable：H2 起 adb 调试/无密码授权所依赖，7.3 bring-up 必需；
