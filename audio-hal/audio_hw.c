@@ -195,18 +195,29 @@ static int get_audio_output_port(audio_devices_t devices) {
     return PORT_MULTIMEDIA1;
 }
 
+/*
+ * Whether PCM 'device' of 'card' exists in the given direction.  This must
+ * not open the PCM: an upstream DPCM frontend refuses open() with -EINVAL
+ * ("no backend DAIs enabled") until a mixer route connects it to a backend,
+ * and the routes are only applied when a stream starts.
+ */
+static bool pcm_device_exists(int card, int device, int direction) {
+    char path[64];
+
+    snprintf(path, sizeof(path), "/proc/asound/card%d/pcm%d%c", card, device,
+             (direction & PCM_IN) ? 'c' : 'p');
+    return access(path, F_OK) == 0;
+}
+
 static int get_audio_card(int direction, int port) {
-    struct pcm_params* params = NULL;
-    int card = 0;
-
-    while (!params && card < 8) {
-	/* Find the first input/output device that works */
-        params = pcm_params_get(card, port, direction);
-	card++;
+    for (int card = 0; card < 8; card++) {
+        if (pcm_device_exists(card, port, direction)) {
+            return card;
+        }
     }
-    pcm_params_free(params);
-
-    return card - 1;
+    ALOGE("%s: no card with pcm device %d (%s)", __func__, port,
+          (direction & PCM_IN) ? "capture" : "playback");
+    return -1;
 }
 
 /* Device number of the VoiceMMode1 frontend on 'card', or -1 if absent. */
@@ -1083,8 +1094,7 @@ static int adev_open_output_stream(struct audio_hw_device *dev,
     struct alsa_audio_device *ladev = (struct alsa_audio_device *)dev;
     int out_port = get_audio_output_port(devices);
     int out_card = get_audio_card(PCM_OUT, out_port);
-    struct pcm_params* params = pcm_params_get(out_card, out_port, PCM_OUT);
-    if (!params) {
+    if (out_card < 0) {
         return -ENOSYS;
     }
 
@@ -1314,8 +1324,7 @@ static int adev_open_input_stream(struct audio_hw_device* dev, audio_io_handle_t
     struct alsa_audio_device *ladev = (struct alsa_audio_device *)dev;
 
     int in_card = get_audio_card(PCM_IN, PORT_MULTIMEDIA2);
-    struct pcm_params* params = pcm_params_get(in_card, PORT_MULTIMEDIA2, PCM_IN);
-    if (!params) {
+    if (in_card < 0) {
         return -ENOSYS;
     }
 
