@@ -1,0 +1,34 @@
+# vangogh 7.3 (mainline): the 4.19 msm_irqbalance daemon depends on the downstream
+# sched extension /sys/devices/system/cpu/cpuN/rq-stats, which does not exist on the
+# 7.3 kernel.  It finds no matching virq and exits immediately; because
+# start_msm_irqbalance*() in init.qcom.sh explicitly `start`s these (already-disabled)
+# services and they are NOT oneshot, init respawns them every 5 s forever.
+#
+# These definitions override the three services from /vendor/etc/init/hw/init.qcom.rc
+# (parsed earlier via init.rc:import; /vendor/etc/init/*.rc is parsed afterwards, so
+# `override` wins).  Making them oneshot means a single explicit start runs once and
+# is never restarted -> the 5 s crash loop stops.  IRQ affinity tuning is therefore
+# absent on 7.3; tracked in TECH_DEBT.md.
+service vendor.msm_irqbalance /vendor/bin/msm_irqbalance -f /system/vendor/etc/msm_irqbalance.conf
+    class core
+    user root
+    group root
+    override
+    disabled
+    oneshot
+
+service vendor.msm_irqbal_lb /vendor/bin/msm_irqbalance -f /system/vendor/etc/msm_irqbalance_little_big.conf
+    class core
+    user root
+    group root
+    override
+    disabled
+    oneshot
+
+service vendor.msm_irqbl_sdm630 /vendor/bin/msm_irqbalance -f /system/vendor/etc/msm_irqbalance_sdm630.conf
+    class core
+    user root
+    group root
+    override
+    disabled
+    oneshot

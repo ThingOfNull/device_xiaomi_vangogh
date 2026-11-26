@@ -155,6 +155,13 @@ PRODUCT_COPY_FILES += \
     $(VANGOGH_73_DIR)/init/vendor.qti.adsprpc-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.qti.adsprpc-service.rc \
     $(VANGOGH_73_DIR)/init/vendor.qti.cdsprpc-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.qti.cdsprpc-service.rc
 
+# mainline-73 dmesg 修复：msm_irqbalance（定义在 /vendor/etc/init/hw/init.qcom.rc）在 7.3
+# 上因缺 4.19 rq-stats 立即退出；init.qcom.sh 又 `start` 它且非 oneshot，init 每 5s 重启
+# 形成崩溃循环。此处 rc 在 /vendor/etc/init/ 下（parse 顺序晚于 hw 导入）用 override 改成
+# oneshot，单次启动后不再重启。见 TECH_DEBT.md。
+PRODUCT_COPY_FILES += \
+    $(VANGOGH_73_DIR)/init/msm_irqbalance.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/msm_irqbalance.rc
+
 # H2 ramdisk 独有项（对比 /root/vangogh-mainline-73/h2-ramdisk.cpio.gz 得出，
 # 见 SOURCE-MIGRATION-73.md「ramdisk 差异」）：
 #  - adb_debug.prop + force_debuggable：H2 起 adb 调试/无密码授权所依赖，7.3 bring-up 必需；
