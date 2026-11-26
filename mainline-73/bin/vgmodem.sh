@@ -158,6 +158,9 @@ while [ ! -e /sys/class/net/rmnet_ipa0 ] && [ $i -lt 40 ]; do i=$((i+1)); sleep 
 if [ -e /sys/class/net/rmnet_ipa0 ]; then
     # imsdatadaemon stays in "DSI INIT pending" forever if it starts before
     # netmgrd listens on its connect socket, so restart them in order.
+    # Mainline IPA only enables the AP<->modem data endpoints in ndo_open;
+    # the downstream driver enabled them itself, so netmgrd never ups it.
+    ip link set rmnet_ipa0 up; log "rmnet_ipa0 up rc=$?"
     NMSOCK=/dev/socket/netmgr/netmgr_connect_socket
     rm -f $NMSOCK
     setprop ctl.restart vendor.netmgrd
