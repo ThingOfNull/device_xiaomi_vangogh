@@ -292,6 +292,18 @@ static int start_voice_session(struct alsa_audio_device *adev) {
         goto error;
     }
 
+    /* pcm_open() only leaves the frontend in SETUP.  The AFE ports are
+     * started by the DPCM backend prepare, which only runs from the frontend
+     * prepare (SNDRV_PCM_IOCTL_PREPARE).  Nothing here ever reads or writes
+     * the voice PCMs, so both directions must be prepared explicitly or
+     * RX_CODEC_DMA_RX_0 / TX_CODEC_DMA_TX_3 never start and the DAPM
+     * stream-start that powers the codec widgets never runs (silent call). */
+    if (pcm_prepare(adev->voice_pcm_out) != 0 || pcm_prepare(adev->voice_pcm_in) != 0) {
+        ALOGE("%s: cannot prepare VoiceMMode1 PCMs (out: %s, in: %s)", __func__,
+              pcm_get_error(adev->voice_pcm_out), pcm_get_error(adev->voice_pcm_in));
+        goto error;
+    }
+
     /* q6voice only starts the MVM/CVP path once both directions are open. */
     adev->voice_active = true;
     ALOGI("%s: voice session started (pcm device %d, devices 0x%x)", __func__,
