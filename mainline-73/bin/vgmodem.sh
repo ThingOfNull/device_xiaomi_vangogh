@@ -31,6 +31,17 @@ rm -f $FWROOT/* 2>/dev/null
 ln -s /vendor/firmware_mnt/image/* $FWROOT/ 2>/dev/null
 ln -s /vendor/firmware/* $FWROOT/ 2>/dev/null
 OLD=$(cat $P); echo -n $FWROOT > $P; log "firmware path=$FWROOT (old=$OLD) entries=$(ls $FWROOT | wc -l)"
+# PM8150L flash/torch LED (SPMI SID5 led-controller@d300) -> white:flash.
+insmod $M/led-class-flash.ko; log "insmod led-class-flash rc=$?"
+insmod $M/leds-qcom-flash.ko; log "insmod leds-qcom-flash rc=$?"
+# AW8624 haptics: loads aw8624_haptic.bin from the $FWROOT farm (set above).
+# vendor.qti.vibrator enumerates /dev/input only once, so restart it after.
+insmod $M/aw8624.ko; log "insmod aw8624 rc=$?"
+setprop ctl.restart vendor.qti.vibrator
+# NXP SN1xx NFC (nq-nci) -> /dev/nq-nci for vendor.nfc_hal_service.
+insmod $M/nq-nci.ko; log "insmod nq-nci rc=$?"
+[ -e /dev/nq-nci ] && { chown nfc:nfc /dev/nq-nci; chmod 0660 /dev/nq-nci; }
+setprop ctl.restart vendor.nfc_hal_service
 # rfkill must be loaded exactly once, with its default state (unblocked).
 # The module param default_state is the desired RF state, not a "blocked"
 # flag: net/rfkill/core.c rfkill_init() calls
