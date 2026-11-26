@@ -8,8 +8,9 @@ Snapdragon 765G), adapted to run **LineageOS 23.2 (Android 16)** on the
 
 - `lineage-23.2-4.19` — Android 16 (LineageOS 23.2) + 4.19 vendor kernel.
 - `main` mirrors it.
-- `mainline-73` — Android 16 (LineageOS 23.2) + 7.3 mainline kernel（预编译
-  `prebuilt-73/`，不生成 dtbo）。原先 vendor.img debugfs 注入链已收回源码。
+- `mainline-73` — Android 16 (LineageOS 23.2) + 7.3 mainline kernel (prebuilt
+  under `prebuilt-73/`, no dtbo generated). The former vendor.img debugfs
+  injection chain is now built from source.
 
 Related repositories:
 
@@ -37,25 +38,29 @@ mka bacon
 
 See README.md for the device specification.
 
-## 7.3 内核与模块
+## 7.3 kernel and modules
 
-7.3（Android 16 + mainline 7.3 kernel）分支使用内核仓库
+The 7.3 branch (Android 16 + mainline 7.3 kernel) uses the
 [`ThingOfNull/android_kernel_xiaomi_sm7250`](https://github.com/ThingOfNull/android_kernel_xiaomi_sm7250)
-的 **`mainline-7.3-debug`** 分支。本设备树**不发布**预编译 Image / DTB / `*.ko`。
+**`mainline-7.3-debug`** branch. This device tree does **not** ship a prebuilt
+Image / DTB / `*.ko`.
 
-编译内核（在 kernel 源码树内）：
+Build the kernel inside the kernel source tree:
 
 ```bash
 make ARCH=arm64 vangogh_defconfig
 make ARCH=arm64 -j"$(nproc)" Image dtbs modules
 ```
 
-- boot 镜像（Image + dtb）与打包：见 `device_xiaomi_sm7250-common` 的 `prebuilt-73/`
-  约定，或按内核仓库 README；7.3 下 **dtbo 分区必须保持擦除**（4.19 dtbo overlay
-  会被 ABL 拒绝），只通过 `fastboot boot` 启动、只刷逻辑分区。
-- 内核模块：把 `make modules` 产出的 `*.ko` 放到本仓库 `mainline-73/modules/`
-  （该目录已在 `.gitignore` 中忽略 `*.ko`），或构建前设置
-  `VANGOGH_73_KERNEL_MODULES_DIR` 指向模块目录。模块缺失时构建会打印明确告警。
+- Boot image: the Image and the bootargs-injected DTB go to
+  `VANGOGH_73_KERNEL_DIR` (default `device/xiaomi/sm7250-common/prebuilt-73/`)
+  and are packed per that tree's convention or the kernel repo README. On 7.3
+  the **dtbo partition must stay erased** (a 4.19 dtbo overlay is rejected by
+  ABL); boot only via `fastboot boot` and flash logical partitions only.
+- Kernel modules: put the `*.ko` from `make modules` under this tree's
+  `mainline-73/modules/` (ignored via `.gitignore`) or point
+  `VANGOGH_73_KERNEL_MODULES_DIR` at the module directory before building. If
+  modules are missing the build prints an explicit warning.
 
 ## Status / known issues
 

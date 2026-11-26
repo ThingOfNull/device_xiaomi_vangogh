@@ -4,6 +4,6 @@ ro.surface_flinger.has_wide_color_display=true
 ro.surface_flinger.use_color_management=true
 ro.surface_flinger.wcg_composition_dataspace=143261696
 
-# [mainline-73] minigbm: 线性 buffer，避免 7.3 drm_hwc 下压缩 modifier 花屏
-# （make-vendor-l23-graft.sh / rebuild-vendor-l23.sh）。
+# [mainline-73] minigbm: use linear buffers to avoid compression-modifier
+# corruption under the 7.3 drm_hwc.
 vendor.minigbm.debug=nocompression

@@ -1,8 +1,9 @@
-// [mainline-73] QTI mapper 的 VINTF fragment。
-// 原注入链 make-vendor-l23-wifi14.sh 直接用 debugfs 把 XML 写进
-// /vendor/etc/vintf/manifest/；源码构建禁止 VINTF 元数据走 PRODUCT_COPY_FILES
-// （build/make/core/Makefile:148），故改为 vintf_fragment 模块。
-// 安装位置/权限/SELinux 与参考镜像一致：/vendor/etc/vintf/manifest/(vendor_configs_file)。
+// [mainline-73] VINTF fragment for the QTI mapper.
+// VINTF metadata may not be shipped through PRODUCT_COPY_FILES in a source
+// build (build/make/core/Makefile:148), so it is installed as a
+// vintf_fragment module.
+// Install location, permissions and SELinux label: /vendor/etc/vintf/manifest/
+// (vendor_configs_file).
 vintf_fragment {
     name: "android.hardware.graphics.mapper-impl-qti-display.xml",
     src: "qti-mapper/vintf/android.hardware.graphics.mapper-impl-qti-display.xml",
