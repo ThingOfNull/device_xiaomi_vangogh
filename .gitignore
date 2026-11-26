@@ -1,0 +1,4 @@
+# 7.3 kernel modules are built from kernel_xiaomi_sm7250 (branch
+# mainline-7.3-debug) and are not published with this device tree.
+# See ADAPTATION.md "7.3 内核与模块".
+mainline-73/modules/*.ko

@@ -102,7 +102,11 @@ $(call inherit-product, vendor/xiaomi/vangogh/vangogh-vendor.mk)
 VANGOGH_73_DIR := $(LOCAL_PATH)/mainline-73
 
 # 7.3 内核模块 -> /vendor/lib/modules/7.3（vgmodem.sh 按此路径 insmod）。
-# 由 kernel_xiaomi_sm7250 的 7.3 主线树构建（对应分支 mainline-7.3-debug）。
+# 模块不随本仓库发布：请用 kernel_xiaomi_sm7250 的 mainline-7.3-debug 分支
+# （arch/arm64/configs/vangogh_defconfig）编译，再把 *.ko 放进
+# VANGOGH_73_KERNEL_MODULES_DIR（默认 $(VANGOGH_73_DIR)/modules）。
+# 构建/打包说明见 ADAPTATION.md「7.3 内核与模块」。
+VANGOGH_73_KERNEL_MODULES_DIR ?= $(VANGOGH_73_DIR)/modules
 VANGOGH_73_MODULES := \
     adsprpc_legacy ath10k_core ath10k_snoc ath bluetooth btbcm btqca cfg80211 \
     ecc ecdh_generic goodix_fp hci_uart ipa kpp libarc4 mac80211 rfkill rmnet wlan \
@@ -115,9 +119,16 @@ VANGOGH_73_MODULES := \
 # Camera modules (ADR-040): loaded at boot by vgmodem.sh before the libcamera
 # HAL probes /dev/media0.  ov48b2q is disabled in the DT (never ACKs on CCI0).
 
-# WCN3990 WiFi/BT 固件与调制解调器/QMI 用户态（make-vendor-l23-wifi8.sh）。
+# 模块目录里存在 *.ko 时才拷入；缺失时给出明确告警，避免构建期隐式缺文件。
+ifeq ($(wildcard $(VANGOGH_73_KERNEL_MODULES_DIR)/*.ko),)
+$(warning vangogh: 未找到 7.3 内核模块（$(VANGOGH_73_KERNEL_MODULES_DIR)/*.ko）。请用 kernel_xiaomi_sm7250 mainline-7.3-debug 的 vangogh_defconfig 编译，并设置 VANGOGH_73_KERNEL_MODULES_DIR 指向产物；否则设备将缺少所需模块。)
+else
 PRODUCT_COPY_FILES += \
-    $(foreach m,$(VANGOGH_73_MODULES),$(VANGOGH_73_DIR)/modules/$(m).ko:$(TARGET_COPY_OUT_VENDOR)/lib/modules/7.3/$(m).ko) \
+    $(foreach m,$(VANGOGH_73_MODULES),$(VANGOGH_73_KERNEL_MODULES_DIR)/$(m).ko:$(TARGET_COPY_OUT_VENDOR)/lib/modules/7.3/$(m).ko)
+endif
+
+# WCN3990 WiFi/BT 固件与调制解调器/QMI 用户态。
+PRODUCT_COPY_FILES += \
     $(VANGOGH_73_DIR)/firmware/ath10k/WCN3990/hw1.0/board-2.bin:$(TARGET_COPY_OUT_VENDOR)/firmware/ath10k/WCN3990/hw1.0/board-2.bin \
     $(VANGOGH_73_DIR)/firmware/ath10k/WCN3990/hw1.0/firmware-5.bin:$(TARGET_COPY_OUT_VENDOR)/firmware/ath10k/WCN3990/hw1.0/firmware-5.bin \
     $(VANGOGH_73_DIR)/firmware/qca/crbtfw32.tlv:$(TARGET_COPY_OUT_VENDOR)/firmware/qca/crbtfw32.tlv \

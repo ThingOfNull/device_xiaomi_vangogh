@@ -19,6 +19,16 @@ Battery | Non-removable Li-Po 4160 mAh (QC 4.0)
 Display | 1080 x 2340 pixels, 20:9 ratio, 6.57 inches, AMOLED, 440ppi
 Camera  | 48 Mp + 8 Mp + 8 Mp + 2 Mp, 16 Mp F 2.25
 
+## Building for the 7.3 mainline kernel
+
+The `lineage-23.2-7.3-debug` branch targets the mainline 7.3 kernel from
+[`ThingOfNull/android_kernel_xiaomi_sm7250`](https://github.com/ThingOfNull/android_kernel_xiaomi_sm7250),
+branch **`mainline-7.3-debug`**. Prebuilt kernel Image / DTB / `*.ko` are not
+shipped here: build them from that kernel tree with `vangogh_defconfig`, then
+either drop the resulting `*.ko` into `mainline-73/modules/` or set
+`VANGOGH_73_KERNEL_MODULES_DIR` before building. Details (boot packaging, dtbo
+handling) are in ADAPTATION.md.
+
 ## Device picture
 
 ![Xiaomi Mi 10 Lite](https://www.powerplanetonline.com/cdnassets/xiaomi_mi_10_lite_5g_6gb_128gb_02_azul_ad_l.jpg "Xiaomi Mi 10 Lite Zoom")

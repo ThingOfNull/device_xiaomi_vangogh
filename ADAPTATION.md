@@ -37,6 +37,26 @@ mka bacon
 
 See README.md for the device specification.
 
+## 7.3 内核与模块
+
+7.3（Android 16 + mainline 7.3 kernel）分支使用内核仓库
+[`ThingOfNull/android_kernel_xiaomi_sm7250`](https://github.com/ThingOfNull/android_kernel_xiaomi_sm7250)
+的 **`mainline-7.3-debug`** 分支。本设备树**不发布**预编译 Image / DTB / `*.ko`。
+
+编译内核（在 kernel 源码树内）：
+
+```bash
+make ARCH=arm64 vangogh_defconfig
+make ARCH=arm64 -j"$(nproc)" Image dtbs modules
+```
+
+- boot 镜像（Image + dtb）与打包：见 `device_xiaomi_sm7250-common` 的 `prebuilt-73/`
+  约定，或按内核仓库 README；7.3 下 **dtbo 分区必须保持擦除**（4.19 dtbo overlay
+  会被 ABL 拒绝），只通过 `fastboot boot` 启动、只刷逻辑分区。
+- 内核模块：把 `make modules` 产出的 `*.ko` 放到本仓库 `mainline-73/modules/`
+  （该目录已在 `.gitignore` 中忽略 `*.ko`），或构建前设置
+  `VANGOGH_73_KERNEL_MODULES_DIR` 指向模块目录。模块缺失时构建会打印明确告警。
+
 ## Status / known issues
 
 See the common tree `ADAPTATION.md` for the full list. In short: the 4.19 /
