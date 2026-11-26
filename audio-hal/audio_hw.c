@@ -196,7 +196,17 @@ static void adev_reset_capture_path(struct alsa_audio_device *adev) {
     if (adev->ar == NULL || !adev->capture_path_active) {
         return;
     }
-    audio_route_reset_and_update_path(adev->ar, PATH_HANDSET_MIC);
+    if (adev->voice_active && adev->current_path[0] != '\0') {
+        /* The voice path shares mic-codec with handset-mic.  Re-apply it
+         * before committing so that only the MultiMedia2 route changes:
+         * toggling "ADC1 Switch" under a running call drops the SoundWire
+         * TX port and silences the uplink until the next call. */
+        audio_route_reset_path(adev->ar, PATH_HANDSET_MIC);
+        audio_route_apply_path(adev->ar, adev->current_path);
+        audio_route_update_mixer(adev->ar);
+    } else {
+        audio_route_reset_and_update_path(adev->ar, PATH_HANDSET_MIC);
+    }
     adev->capture_path_active = false;
 }
 

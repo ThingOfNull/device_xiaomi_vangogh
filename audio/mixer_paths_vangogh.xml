@@ -54,12 +54,18 @@
         <ctl name="HPHR_RDAC Switch" value="1" />
     </path>
 
+    <!-- Mainline wcd938x connects the ADC1 SoundWire TX port through the
+         separate "ADC1 Switch" control (4.19 did it from the ADC1 DAPM
+         event).  The port is set up in hw_params, so the switch must be on
+         before the stream starts or the capture is all zeros. -->
     <path name="mic-codec">
+        <ctl name="ADC1 Switch" value="1" />
+        <ctl name="TX0 MODE" value="ADC_NORMAL" />
         <ctl name="TX DEC0 MUX" value="SWR_MIC" />
         <ctl name="TX SMIC MUX0" value="ADC0" />
         <ctl name="TX_AIF1_CAP Mixer DEC0" value="1" />
         <ctl name="ADC1_MIXER Switch" value="1" />
-        <ctl name="ADC1 Volume" value="6" />
+        <ctl name="ADC1 Volume" value="12" />
     </path>
 
     <!-- Playback paths, selected by the HAL per output device. -->
