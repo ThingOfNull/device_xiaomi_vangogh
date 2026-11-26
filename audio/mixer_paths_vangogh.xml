@@ -19,8 +19,10 @@
                             HPHL_RDAC/HPHR_RDAC -> HPHL/HPHR
       Capture             : AMIC1 -> ADC1 -> DEC0 -> TX_CODEC_DMA_TX_3 ->
                             MultiMedia2
-      Voice (CS call)     : VoiceMMode1 <-> RX_CODEC_DMA_RX_0 (earpiece) or
-                            SEC_MI2S_RX (speaker), VoiceMMode1 <-> TX_CODEC_DMA_TX_3
+      Voice (CS call)     : VoiceMMode1 (subscription 1) or VoiceMMode2
+                            (subscription 2) <-> RX_CODEC_DMA_RX_0 (earpiece) or
+                            SEC_MI2S_RX (speaker), same front end <->
+                            TX_CODEC_DMA_TX_3
 -->
 <mixer>
     <!-- Codec-only fragments.  These must be defined before the paths that
@@ -95,5 +97,20 @@
         <path name="mic-codec" />
         <ctl name="SEC_MI2S_RX Voice Mixer VoiceMMode1" value="1" />
         <ctl name="VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_3" value="1" />
+    </path>
+
+    <!-- Same call paths on the subscription 2 front end (VoiceMMode2). -->
+    <path name="voice-earpiece-mmode2">
+        <path name="earpiece-codec" />
+        <path name="mic-codec" />
+        <ctl name="RX_CODEC_DMA_RX_0 Voice Mixer VoiceMMode2" value="1" />
+        <ctl name="VoiceMMode2 Capture Mixer TX_CODEC_DMA_TX_3" value="1" />
+    </path>
+
+    <path name="voice-speaker-mmode2">
+        <path name="speaker-codec" />
+        <path name="mic-codec" />
+        <ctl name="SEC_MI2S_RX Voice Mixer VoiceMMode2" value="1" />
+        <ctl name="VoiceMMode2 Capture Mixer TX_CODEC_DMA_TX_3" value="1" />
     </path>
 </mixer>

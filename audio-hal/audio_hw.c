@@ -69,8 +69,9 @@ static size_t out_get_buffer_size(const struct audio_stream* stream);
  *     "headphones"); the path enables the matching q6routing frontend mixer
  *     and the LPASS RX macro / WCD9385 controls,
  *   - capture enables "handset-mic" on the TX macro + WCD9385 AMIC1 path,
- *   - an active CS call selects "voice-earpiece"/"voice-speaker", which also
- *     programs the q6voice (VoiceMMode1) RX/TX mixers.
+ *   - an active CS call selects "voice-earpiece"/"voice-speaker" (or the
+ *     "-mmode2" variants when the call is on subscription 2), which also
+ *     programs the q6voice (VoiceMMode1/VoiceMMode2) RX/TX mixers.
  */
 #define MIXER_XML_PATH "/vendor/etc/mixer_paths_vangogh.xml"
 
@@ -80,6 +81,13 @@ static size_t out_get_buffer_size(const struct audio_stream* stream);
 #define PATH_HANDSET_MIC "handset-mic"
 #define PATH_VOICE_EARPIECE "voice-earpiece"
 #define PATH_VOICE_SPEAKER "voice-speaker"
+#define PATH_VOICE_EARPIECE_MMODE2 "voice-earpiece-mmode2"
+#define PATH_VOICE_SPEAKER_MMODE2 "voice-speaker-mmode2"
+
+/* Modem voice session IDs handed to the HAL through setParameters().
+ * Subscription 1 runs in the VoiceMMode1 session (MVM "11C05000") and
+ * subscription 2 in the VoiceMMode2 session (MVM "11DC5000"). */
+#define VSID_VOICEMMODE2 0x11DC5000u
 
 /* LPASS RX macro RX0 digital volume (-84..40 dB in hardware, 1 dB steps);
  * used as the in-call volume, capped at 0 dB to avoid clipping. */
@@ -120,11 +128,25 @@ static const char *get_output_path(audio_devices_t devices) {
     return PATH_SPEAKER;
 }
 
-static const char *get_voice_path(audio_devices_t devices) {
+/* Front end that carries the current call.  vsid is parsed as a decimal or
+ * 0x-prefixed value; anything but the subscription 2 VSID (including an
+ * unknown VSID) uses VoiceMMode1. */
+static const char *voice_frontend_name(struct alsa_audio_device *adev) {
+    unsigned long vsid = strtoul(adev->mvm_vsid, NULL,
+                                 (adev->mvm_vsid[0] == '0' &&
+                                  (adev->mvm_vsid[1] == 'x' || adev->mvm_vsid[1] == 'X')) ?
+                                 16 : 10);
+
+    return vsid == VSID_VOICEMMODE2 ? "VoiceMMode2" : "VoiceMMode1";
+}
+
+static const char *get_voice_path(struct alsa_audio_device *adev, audio_devices_t devices) {
+    int mmode2 = strcmp(voice_frontend_name(adev), "VoiceMMode2") == 0;
+
     if (devices & AUDIO_DEVICE_OUT_EARPIECE) {
-        return PATH_VOICE_EARPIECE;
+        return mmode2 ? PATH_VOICE_EARPIECE_MMODE2 : PATH_VOICE_EARPIECE;
     }
-    return PATH_VOICE_SPEAKER;
+    return mmode2 ? PATH_VOICE_SPEAKER_MMODE2 : PATH_VOICE_SPEAKER;
 }
 
 /* Devices that select a voice path.  Telephony Tx is only the policy's proxy
@@ -220,8 +242,9 @@ static int get_audio_card(int direction, int port) {
     return -1;
 }
 
-/* Device number of the VoiceMMode1 frontend on 'card', or -1 if absent. */
-static int find_voice_pcm_device(int card) {
+/* Device number of the 'name' (e.g. "VoiceMMode1") frontend on 'card', or -1
+ * if absent. */
+static int find_voice_pcm_device(int card, const char *name) {
     FILE *fp = fopen("/proc/asound/pcm", "r");
     char line[256];
     int device = -1;
@@ -235,7 +258,7 @@ static int find_voice_pcm_device(int card) {
         if (sscanf(line, "%d-%d:", &line_card, &line_device) != 2) {
             continue;
         }
-        if (line_card != card || strstr(line, "VoiceMMode1") == NULL) {
+        if (line_card != card || strstr(line, name) == NULL) {
             continue;
         }
         device = line_device;
@@ -258,14 +281,15 @@ static int start_voice_session(struct alsa_audio_device *adev) {
         .silence_threshold = 0,
         .avail_min = VOICE_PERIOD_SIZE,
     };
+    const char *frontend = voice_frontend_name(adev);
     int device;
 
     if (adev->voice_active) {
         return 0;
     }
-    device = find_voice_pcm_device(adev->card);
+    device = find_voice_pcm_device(adev->card, frontend);
     if (device < 0) {
-        ALOGE("%s: VoiceMMode1 frontend not found on card %d", __func__, adev->card);
+        ALOGE("%s: %s frontend not found on card %d", __func__, frontend, adev->card);
         return -ENODEV;
     }
 
@@ -277,17 +301,17 @@ static int start_voice_session(struct alsa_audio_device *adev) {
     /* q6voice latches the RX/TX AFE ports when the CVP session starts (the
      * second substream open), so the voice path must be applied before the
      * PCMs are opened. */
-    adev_apply_output_path(adev, get_voice_path(adev->voice_devices));
+    adev_apply_output_path(adev, get_voice_path(adev, adev->voice_devices));
 
     adev->voice_pcm_out = pcm_open(adev->card, device, PCM_OUT, &config);
     if (adev->voice_pcm_out == NULL || !pcm_is_ready(adev->voice_pcm_out)) {
-        ALOGE("%s: cannot open VoiceMMode1 playback: %s", __func__,
+        ALOGE("%s: cannot open %s playback: %s", __func__, frontend,
               adev->voice_pcm_out ? pcm_get_error(adev->voice_pcm_out) : "pcm_open failed");
         goto error;
     }
     adev->voice_pcm_in = pcm_open(adev->card, device, PCM_IN, &config);
     if (adev->voice_pcm_in == NULL || !pcm_is_ready(adev->voice_pcm_in)) {
-        ALOGE("%s: cannot open VoiceMMode1 capture: %s", __func__,
+        ALOGE("%s: cannot open %s capture: %s", __func__, frontend,
               adev->voice_pcm_in ? pcm_get_error(adev->voice_pcm_in) : "pcm_open failed");
         goto error;
     }
@@ -299,15 +323,15 @@ static int start_voice_session(struct alsa_audio_device *adev) {
      * RX_CODEC_DMA_RX_0 / TX_CODEC_DMA_TX_3 never start and the DAPM
      * stream-start that powers the codec widgets never runs (silent call). */
     if (pcm_prepare(adev->voice_pcm_out) != 0 || pcm_prepare(adev->voice_pcm_in) != 0) {
-        ALOGE("%s: cannot prepare VoiceMMode1 PCMs (out: %s, in: %s)", __func__,
+        ALOGE("%s: cannot prepare %s PCMs (out: %s, in: %s)", __func__, frontend,
               pcm_get_error(adev->voice_pcm_out), pcm_get_error(adev->voice_pcm_in));
         goto error;
     }
 
     /* q6voice only starts the MVM/CVP path once both directions are open. */
     adev->voice_active = true;
-    ALOGI("%s: voice session started (pcm device %d, devices 0x%x)", __func__,
-          device, adev->voice_devices);
+    ALOGI("%s: voice session started (%s, pcm device %d, devices 0x%x)",
+          __func__, frontend, device, adev->voice_devices);
     return 0;
 
 error:
@@ -1204,10 +1228,65 @@ static void adev_close_output_stream(struct audio_hw_device *dev,
     free(stream);
 }
 
+/* QCRIL sends "vsid=<decimal>;call_state=<n>;..." through setParameters()
+ * when a call is set up.  The modem runs subscription 1 in the VoiceMMode1
+ * session and subscription 2 in VoiceMMode2, so the VSID picks the front end.
+ * When no VSID has been seen (a CS call that never sent one) the last VSID
+ * stays in effect and an empty one falls back to VoiceMMode1. */
 static int adev_set_parameters(struct audio_hw_device *dev, const char *kvpairs)
 {
-    ALOGV("adev_set_parameters");
-    return -ENOSYS;
+    struct alsa_audio_device *adev = (struct alsa_audio_device *)dev;
+    char vsid[sizeof(adev->mvm_vsid)];
+    char *kv, *saveptr = NULL, *tok;
+
+    ALOGV("adev_set_parameters: %s", kvpairs ? kvpairs : "(null)");
+    if (kvpairs == NULL) {
+        return 0;
+    }
+
+    vsid[0] = '\0';
+    kv = strdup(kvpairs);
+    if (kv == NULL) {
+        return -ENOMEM;
+    }
+    for (tok = strtok_r(kv, ";", &saveptr); tok != NULL;
+         tok = strtok_r(NULL, ";", &saveptr)) {
+        char *value = strchr(tok, '=');
+
+        if (value == NULL) {
+            continue;
+        }
+        *value++ = '\0';
+        if (strcmp(tok, "vsid") == 0) {
+            strlcpy(vsid, value, sizeof(vsid));
+        } else if (strcmp(tok, "call_state") == 0) {
+            ALOGV("%s: call_state=%s", __func__, value);
+        }
+    }
+    free(kv);
+
+    if (vsid[0] == '\0') {
+        return 0;
+    }
+
+    pthread_mutex_lock(&adev->lock);
+    if (strcmp(vsid, adev->mvm_vsid) != 0) {
+        ALOGI("%s: VSID \"%s\" -> \"%s\"", __func__, adev->mvm_vsid, vsid);
+        if (adev->voice_active) {
+            /* The running CVP session latched the old front end's ports;
+             * restart it so the call moves to the right session.  Keep the
+             * selected output device across the restart. */
+            audio_devices_t devices = adev->voice_devices;
+            stop_voice_session(adev);
+            adev->voice_devices = devices;
+            strlcpy(adev->mvm_vsid, vsid, sizeof(adev->mvm_vsid));
+            start_voice_session(adev);
+        } else {
+            strlcpy(adev->mvm_vsid, vsid, sizeof(adev->mvm_vsid));
+        }
+    }
+    pthread_mutex_unlock(&adev->lock);
+    return 0;
 }
 
 static char * adev_get_parameters(const struct audio_hw_device *dev,

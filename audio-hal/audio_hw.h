@@ -102,6 +102,7 @@ struct alsa_audio_device {
     audio_devices_t voice_devices;
     struct pcm *voice_pcm_out;
     struct pcm *voice_pcm_in;
+    char mvm_vsid[16];          /* modem VSID for the current CS call, "" if unknown */
 };
 
 struct alsa_stream_in {
