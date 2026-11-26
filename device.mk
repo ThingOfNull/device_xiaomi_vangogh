@@ -96,14 +96,13 @@ PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS := false
 $(call inherit-product, vendor/xiaomi/vangogh/vangogh-vendor.mk)
 
 # ---------------------------------------------------------------------------
-# [mainline-73] 7.3 主线内核适配（原 vendor-l23-wifi8..17 debugfs 注入链的源码化）。
-# 每一项的原脚本/来源见 /mnt/i/Android/SOURCE-MIGRATION-73.md。
+# [mainline-73] 7.3 主线内核适配（原 vendor debugfs 注入链的源码化）。
+# 各项说明见 ADAPTATION.md。
 # ---------------------------------------------------------------------------
 VANGOGH_73_DIR := $(LOCAL_PATH)/mainline-73
 
 # 7.3 内核模块 -> /vendor/lib/modules/7.3（vgmodem.sh 按此路径 insmod）。
-# 来源：/mnt/i/Android/out/claude-tools/{ipa.ko,wifi,bt/ko} + /root/vg-kmod
-# （make-vendor-l23-wifi8.sh / wifi15）。
+# 由 kernel_xiaomi_sm7250 的 7.3 主线树构建（对应分支 mainline-7.3-debug）。
 VANGOGH_73_MODULES := \
     adsprpc_legacy ath10k_core ath10k_snoc ath bluetooth btbcm btqca cfg80211 \
     ecc ecdh_generic goodix_fp hci_uart ipa kpp libarc4 mac80211 rfkill rmnet wlan \
@@ -155,8 +154,7 @@ PRODUCT_COPY_FILES += \
     $(VANGOGH_73_DIR)/init/vendor.qti.adsprpc-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.qti.adsprpc-service.rc \
     $(VANGOGH_73_DIR)/init/vendor.qti.cdsprpc-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.qti.cdsprpc-service.rc
 
-# H2 ramdisk 独有项（对比 /root/vangogh-mainline-73/h2-ramdisk.cpio.gz 得出，
-# 见 SOURCE-MIGRATION-73.md「ramdisk 差异」）：
+# H2 ramdisk 独有项（对比原厂 ramdisk 得出）：
 #  - adb_debug.prop + force_debuggable：H2 起 adb 调试/无密码授权所依赖，7.3 bring-up 必需；
 #  - lib/firmware/qcom/a620_zap.*、a650_gmu.bin、a650_sqe.fw：7.3 主线 GPU(GMU/ZAP/SQE)
 #    固件，内核从 initramfs 的 /lib/firmware/qcom 加载（vendor/firmware_mnt 里没有）。

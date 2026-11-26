@@ -7,7 +7,7 @@ M=/vendor/lib/modules/7.3
 P=/sys/module/firmware_class/parameters/path
 case "$(uname -r)" in 7.3*) ;; *) log "not a 7.3 kernel ($(uname -r)), exit"; exit 0;; esac
 log "start"
-# Goodix FOD fingerprint (out-of-tree goodix_fp, /root/vg-kmod): must exist before
+# Goodix FOD fingerprint (out-of-tree goodix_fp module): must exist before
 # vendor.fingerprint-default (class late_start) opens /dev/goodix_fp.
 insmod $M/goodix_fp.ko; log "insmod goodix_fp rc=$?"
 # vendor init.fingerprint.rc does chmod/chown /dev/goodix_fp "on init", before the
