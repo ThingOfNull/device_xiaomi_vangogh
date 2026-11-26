@@ -106,7 +106,7 @@ VANGOGH_73_DIR := $(LOCAL_PATH)/mainline-73
 # （make-vendor-l23-wifi8.sh / wifi15）。
 VANGOGH_73_MODULES := \
     adsprpc_legacy ath10k_core ath10k_snoc ath bluetooth btbcm btqca cfg80211 \
-    ecc ecdh_generic goodix_fp hci_uart ipa kpp libarc4 mac80211 rfkill wlan \
+    ecc ecdh_generic goodix_fp hci_uart ipa kpp libarc4 mac80211 rfkill rmnet wlan \
     q6voice-common q6mvm q6cvs q6cvp q6voice q6voice-dai \
     system_heap cma_heap \
     mc videodev videobuf2-common videobuf2-memops videobuf2-v4l2 \

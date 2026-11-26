@@ -14,6 +14,53 @@ insmod $M/goodix_fp.ko; log "insmod goodix_fp rc=$?"
 # module exists; apply the same ownership now (HAL runs as user system).
 chown system:system /dev/goodix_fp; chmod 0666 /dev/goodix_fp
 setprop ctl.restart vendor.fingerprint-default; log "goodix_fp perms set, fingerprint HAL restarted"
+# Firmware search path: the kernel only tries firmware_class.path plus
+# /lib/firmware (no firmware_mnt fallback).  Modem/ADSP firmware is on the
+# read-only /vendor/firmware_mnt/image, while the 7.3 IPA/ath10k/QCA-BT files
+# live in /vendor/firmware.  Build a symlink root on /data covering both trees
+# and point the param at it for the rest of the boot, so that a later hci0
+# power-on (btqca re-requests qca/*.tlv) or a remoteproc restart still finds
+# its firmware.  (2026-11-24: with the old temporary path+restore, the second
+# hci0 open failed "Direct firmware load for qca/crbtfw32.tlv failed -2".)
+FWROOT=/data/vendor/fwroot
+mkdir -p $FWROOT
+rm -f $FWROOT/* 2>/dev/null
+# One ln invocation per tree (a per-file loop forked ~375 times and took
+# ~16 s, which pushed Bluetooth past the framework's enable).  ln with
+# several sources links each of them into the target directory.
+ln -s /vendor/firmware_mnt/image/* $FWROOT/ 2>/dev/null
+ln -s /vendor/firmware/* $FWROOT/ 2>/dev/null
+OLD=$(cat $P); echo -n $FWROOT > $P; log "firmware path=$FWROOT (old=$OLD) entries=$(ls $FWROOT | wc -l)"
+# rfkill must be loaded exactly once, with its default state (unblocked).
+# The module param default_state is the desired RF state, not a "blocked"
+# flag: net/rfkill/core.c rfkill_init() calls
+#   rfkill_update_global_state(RFKILL_TYPE_ALL, !rfkill_default_state)
+# so default_state=1 (the default) -> unblocked, default_state=0 -> ALL
+# devices soft-blocked.  Loading with default_state=0 (tried 2026-11-24)
+# blocks hci0 (HCI_RFKILLED -> hci_power_on closes it after the QCA setup,
+# then HCIDEVUP returns ERFKILL) and phy0 (WiFi).  Plain insmod keeps both
+# unblocked; load it before bluetooth.ko so hci0 registers onto an
+# unblocked global state.
+insmod $M/rfkill.ko; log "insmod rfkill (default unblocked) rc=$? soft=$(cat /sys/class/rfkill/rfkill0/soft 2>/dev/null)"
+# Bluetooth: WCN3990 (Cherokee) on QUPv3 SE5 uart5.  The kernel requests
+# qca/crbtfw32.tlv + qca/crnv32.bin, so the search path must be the
+# $FWROOT symlink farm over /vendor/firmware (set above).  rfkill (loaded
+# above, exactly once) must exist before bluetooth.ko registers hci0,
+# otherwise the per-type global state is applied after registration and
+# hci0 comes up rfkill-blocked (HCI_RFKILLED) and closes right after the QCA
+# setup.  Load this early (ADR-045): the framework enables Bluetooth at
+# ~27 s, and an AIDL HAL started before hci0 exists fails initialisation and
+# makes the Bluetooth stack abort until hci0 appears.
+for m in kpp ecc ecdh_generic bluetooth btqca btbcm hci_uart; do
+    insmod $M/$m.ko; log "insmod $m rc=$?"
+done
+i=0
+while [ ! -e /sys/class/bluetooth/hci0 ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 0.5; done
+if [ -e /sys/class/bluetooth/hci0 ]; then
+    log "bt: hci0 present rfkill_state=$(cat /sys/class/bluetooth/hci0/rfkill*/state 2>/dev/null) rfkill_soft=$(cat /sys/class/bluetooth/hci0/rfkill*/soft 2>/dev/null)"
+else
+    log "bt: hci0 MISSING"
+fi
 # Camera (ADR-040): CAMSS/CCI/sensors are modules here, so without this nothing
 # exists at boot and libcamera (behind vendor.camera-provider-2-4) enumerates
 # zero cameras.  Dependency order: media core -> vb2 -> v4l2 helper modules ->
@@ -78,21 +125,13 @@ if [ -e /proc/asound/card0/id ]; then
 else
     log "card0 missing after 10s"
 fi
-# Firmware search path: the kernel only tries firmware_class.path plus
-# /lib/firmware (no firmware_mnt fallback).  Modem/ADSP firmware is on the
-# read-only /vendor/firmware_mnt/image, while the 7.3 IPA/ath10k/QCA-BT files
-# live in /vendor/firmware.  Build a symlink root on /data covering both trees
-# and point the param at it for the rest of the boot, so that a later hci0
-# power-on (btqca re-requests qca/*.tlv) or a remoteproc restart still finds
-# its firmware.  (2026-11-24: with the old temporary path+restore, the second
-# hci0 open failed "Direct firmware load for qca/crbtfw32.tlv failed -2".)
-FWROOT=/data/vendor/fwroot
-mkdir -p $FWROOT
-rm -f $FWROOT/* 2>/dev/null
-for f in /vendor/firmware_mnt/image/*; do [ -e "$f" ] && ln -s "$f" "$FWROOT/$(basename "$f")"; done
-for f in /vendor/firmware/*; do [ -e "$f" ] && ln -s "$f" "$FWROOT/$(basename "$f")"; done
-OLD=$(cat $P); echo -n $FWROOT > $P; log "firmware path=$FWROOT (old=$OLD)"
 insmod $M/ipa.ko; log "insmod ipa rc=$?"
+# IMS/VoLTE (ADR-045): netmgrd builds the rmnet_data* mux devices on top of
+# rmnet_ipa0 through the upstream rmnet driver (RTM_NEWLINK kind "rmnet").
+# Without rmnet.ko the IMS PDN has no data interface and IMS never registers.
+# rmnet_ipa0 only appears once the modem is running, which needs rmtfs, so
+# the wait for it comes after the modem has been brought up below.
+insmod $M/rmnet.ko; log "insmod rmnet rc=$?"
 mkdir -p /data/vendor/tmp/tqftpserv
 # Run as init services (vgmodem.rc): init kills the whole process group of a
 # oneshot service when it exits, so daemons forked from here die with it.
@@ -112,42 +151,25 @@ if [ "$(cat $MSS/state)" = offline ]; then
     i=0; while ! grep -q running $MSS/state && [ $i -lt 40 ]; do i=$((i+1)); sleep 0.5; done
     log "modem after retry=$(cat $MSS/state)"
 fi
+# netmgrd and imsdatadaemon start long before rmnet_ipa0 exists; restart
+# them once IPA has registered it so netmgrd can create the IMS data path.
+i=0
+while [ ! -e /sys/class/net/rmnet_ipa0 ] && [ $i -lt 40 ]; do i=$((i+1)); sleep 0.5; done
+if [ -e /sys/class/net/rmnet_ipa0 ]; then
+    setprop ctl.restart vendor.netmgrd
+    setprop ctl.restart vendor.imsdatadaemon
+    log "rmnet_ipa0 up, restarted netmgrd and imsdatadaemon"
+else
+    log "rmnet_ipa0 missing 20s after modem start"
+fi
 sleep 8
 # Keep firmware_class.path on the $FWROOT symlink farm: ath10k (WCN3990) and
 # btqca (crbtfw32.tlv/crnv32.bin) are loaded by later kernel workqueues, and
 # restoring the old path made the phase-2 hci0 open fail -2 on 2026-11-24.
 log "firmware path stays=$FWROOT"
-# rfkill must be loaded exactly once, with its default state (unblocked).
-# The module param default_state is the desired RF state, not a "blocked"
-# flag: net/rfkill/core.c rfkill_init() calls
-#   rfkill_update_global_state(RFKILL_TYPE_ALL, !rfkill_default_state)
-# so default_state=1 (the default) -> unblocked, default_state=0 -> ALL
-# devices soft-blocked.  Loading with default_state=0 (tried 2026-11-24)
-# blocks hci0 (HCI_RFKILLED -> hci_power_on closes it after the QCA setup,
-# then HCIDEVUP returns ERFKILL) and phy0 (WiFi).  Plain insmod keeps both
-# unblocked; load it before bluetooth.ko so hci0 registers onto an
-# unblocked global state.
-insmod $M/rfkill.ko; log "insmod rfkill (default unblocked) rc=$? soft=$(cat /sys/class/rfkill/rfkill0/soft 2>/dev/null)"
 for m in libarc4 cfg80211 mac80211 ath ath10k_core ath10k_snoc; do
     insmod $M/$m.ko; log "insmod $m rc=$?"
 done
-# Bluetooth: WCN3990 (Cherokee) on QUPv3 SE5 uart5.  The kernel requests
-# qca/crbtfw32.tlv + qca/crnv32.bin, so the search path must be the
-# $FWROOT symlink farm over /vendor/firmware (set above).  rfkill (loaded
-# above, exactly once) must
-# exist before bluetooth.ko registers hci0, otherwise the per-type global
-# state is applied after registration and hci0 comes up rfkill-blocked
-# (HCI_RFKILLED) and closes right after the QCA setup.
-for m in kpp ecc ecdh_generic bluetooth btqca btbcm hci_uart; do
-    insmod $M/$m.ko; log "insmod $m rc=$?"
-done
-i=0
-while [ ! -e /sys/class/bluetooth/hci0 ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 0.5; done
-if [ -e /sys/class/bluetooth/hci0 ]; then
-    log "bt: hci0 present rfkill_state=$(cat /sys/class/bluetooth/hci0/rfkill*/state 2>/dev/null) rfkill_soft=$(cat /sys/class/bluetooth/hci0/rfkill*/soft 2>/dev/null) power_on_close=$(dmesg | grep -c 'DIAG power_on close') fw=$(dmesg | grep -m1 'QCA FW build' | sed 's/.*hci0: //')"
-else
-    log "bt: hci0 MISSING"
-fi
 i=0
 while [ ! -e /sys/class/net/wlan0 ]; do
     i=$((i+1)); [ $i -gt 60 ] && { log "wlan0 not present after 30s"; break; }
