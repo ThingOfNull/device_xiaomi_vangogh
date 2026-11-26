@@ -29,6 +29,20 @@ either drop the resulting `*.ko` into `mainline-73/modules/` or set
 `VANGOGH_73_KERNEL_MODULES_DIR` before building. Details (boot packaging, dtbo
 handling) are in ADAPTATION.md.
 
+### Syncing the sources
+
+```sh
+repo init -u https://github.com/LineageOS/android.git -b lineage-23.2 --git-lfs
+mkdir -p .repo/local_manifests
+curl -o .repo/local_manifests/vangogh.xml \
+    https://raw.githubusercontent.com/ThingOfNull/device_xiaomi_vangogh/lineage-23.2-7.3-debug/local_manifests/vangogh.xml
+repo sync
+external/vangogh/apply-patches.sh
+```
+
+`external/vangogh` ([android_vangogh_external](https://github.com/ThingOfNull/android_vangogh_external))
+carries libcamera and the Mesa and hardware/interfaces patches this port needs.
+
 ## Device picture
 
 ![Xiaomi Mi 10 Lite](https://www.powerplanetonline.com/cdnassets/xiaomi_mi_10_lite_5g_6gb_128gb_02_azul_ad_l.jpg "Xiaomi Mi 10 Lite Zoom")

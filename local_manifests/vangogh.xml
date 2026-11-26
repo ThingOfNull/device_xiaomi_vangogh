@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Local manifest for building LineageOS 23.2 for vangogh on the mainline
+  Linux 7.3 kernel (development branches).
+
+  Copy this file to .repo/local_manifests/, run "repo sync", then run
+  external/vangogh/apply-patches.sh before building.
+-->
+<manifest>
+  <remote name="thingofnull" fetch="https://github.com/ThingOfNull" />
+
+  <project name="device_xiaomi_vangogh" path="device/xiaomi/vangogh"
+           remote="thingofnull" revision="lineage-23.2-7.3-debug" />
+  <project name="device_xiaomi_sm7250-common" path="device/xiaomi/sm7250-common"
+           remote="thingofnull" revision="lineage-23.2-7.3-debug" />
+
+  <project name="xiaomi-vangogh-vendor" path="vendor/xiaomi/vangogh"
+           remote="thingofnull" revision="lineage-23.2-7.3-debug" />
+  <project name="xiaomi-vangogh-vendor-blob" path="vendor/xiaomi/sm7250-common"
+           remote="thingofnull" revision="lineage-23.2-7.3-debug" />
+
+  <project name="android_hardware_xiaomi" path="hardware/xiaomi"
+           remote="thingofnull" revision="23.0-7.3rc-debug" />
+
+  <project name="android_vangogh_external" path="external/vangogh"
+           remote="thingofnull" revision="lineage-23.2-7.3-debug" />
+
+  <!-- Built separately with vangogh_defconfig, see README.md -->
+  <project name="android_kernel_xiaomi_sm7250" path="kernel/xiaomi/sm7250"
+           remote="thingofnull" revision="mainline-7.3-debug" clone-depth="1" />
+</manifest>
