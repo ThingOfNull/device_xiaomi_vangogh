@@ -156,9 +156,15 @@ fi
 i=0
 while [ ! -e /sys/class/net/rmnet_ipa0 ] && [ $i -lt 40 ]; do i=$((i+1)); sleep 0.5; done
 if [ -e /sys/class/net/rmnet_ipa0 ]; then
+    # imsdatadaemon stays in "DSI INIT pending" forever if it starts before
+    # netmgrd listens on its connect socket, so restart them in order.
+    NMSOCK=/dev/socket/netmgr/netmgr_connect_socket
+    rm -f $NMSOCK
     setprop ctl.restart vendor.netmgrd
+    i=0
+    while [ ! -S $NMSOCK ] && [ $i -lt 60 ]; do i=$((i+1)); sleep 0.5; done
     setprop ctl.restart vendor.imsdatadaemon
-    log "rmnet_ipa0 up, restarted netmgrd and imsdatadaemon"
+    log "rmnet_ipa0 up, netmgrd socket after ${i}x0.5s, restarted imsdatadaemon"
 else
     log "rmnet_ipa0 missing 20s after modem start"
 fi
