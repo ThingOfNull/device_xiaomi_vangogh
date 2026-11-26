@@ -90,11 +90,14 @@
         <path name="mic-codec" />
     </path>
 
-    <!-- CS call paths: VoiceMMode1 frontend + q6voice RX/TX mixers. -->
+    <!-- CS call paths: VoiceMMode1 frontend + q6voice RX/TX mixers.  The
+         MultiMedia1 route stays on so in-call tones and notifications can
+         still open the playback PCM (the DSP mixes them with the call). -->
     <path name="voice-earpiece">
         <path name="earpiece-codec" />
         <path name="mic-codec" />
         <ctl name="RX_CODEC_DMA_RX_0 Voice Mixer VoiceMMode1" value="1" />
+        <ctl name="RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia1" value="1" />
         <ctl name="VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_3" value="1" />
     </path>
 
@@ -102,6 +105,7 @@
         <path name="speaker-codec" />
         <path name="mic-codec" />
         <ctl name="SEC_MI2S_RX Voice Mixer VoiceMMode1" value="1" />
+        <ctl name="SEC_MI2S_RX Audio Mixer MultiMedia1" value="1" />
         <ctl name="VoiceMMode1 Capture Mixer TX_CODEC_DMA_TX_3" value="1" />
     </path>
 
@@ -110,6 +114,7 @@
         <path name="earpiece-codec" />
         <path name="mic-codec" />
         <ctl name="RX_CODEC_DMA_RX_0 Voice Mixer VoiceMMode2" value="1" />
+        <ctl name="RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia1" value="1" />
         <ctl name="VoiceMMode2 Capture Mixer TX_CODEC_DMA_TX_3" value="1" />
     </path>
 
@@ -117,6 +122,7 @@
         <path name="speaker-codec" />
         <path name="mic-codec" />
         <ctl name="SEC_MI2S_RX Voice Mixer VoiceMMode2" value="1" />
+        <ctl name="SEC_MI2S_RX Audio Mixer MultiMedia1" value="1" />
         <ctl name="VoiceMMode2 Capture Mixer TX_CODEC_DMA_TX_3" value="1" />
     </path>
 </mixer>
