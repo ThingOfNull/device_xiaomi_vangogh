@@ -130,6 +130,14 @@ fi
 # the kernel tries to auto-boot it (~1 s, -ENOENT).  Start it now that /vendor is up.
 if [ -n "$ADSP" ] && [ "$(cat $ADSP/state)" = offline ]; then
     echo start > $ADSP/state 2>/dev/null; log "adsp start rc=$? state=$(cat $ADSP/state)"
+    # The sensor services start at ~6 s, long before the ADSP sensor PD
+    # exists; sscrpcd/sensors.qti/the HAL then enumerate only the non-SSC
+    # sensors (3 of 37) and never retry.  Restart the chain on the ADSP now.
+    if [ "$(cat $ADSP/state)" = running ]; then
+        for s in vendor.sensors vendor.sensors.qti vendor.sensors-hal-1-0; do stop $s; done
+        for s in vendor.sensors vendor.sensors.qti vendor.sensors-hal-1-0; do start $s; done
+        log "sensor services restarted after the ADSP boot"
+    fi
 fi
 # Voice call DAIs (q6voice, ADR-027): the sound card DT links VoiceMMode1 to
 # q6voicedai, so snd-sm8250 stays deferred -- no sound card at all, media
