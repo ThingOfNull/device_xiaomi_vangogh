@@ -22,15 +22,18 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <malloc.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
 #include <string.h>
 
 #include <log/log.h>
+#include <cutils/sockets.h>
 #include <cutils/str_parms.h>
 #include <cutils/properties.h>
 
@@ -58,6 +61,7 @@ static int adev_get_microphones(const struct audio_hw_device* dev,
                                 struct audio_microphone_characteristic_t* mic_array,
                                 size_t* mic_count);
 static size_t out_get_buffer_size(const struct audio_stream* stream);
+static int adev_set_parameters(struct audio_hw_device* dev, const char* kvpairs);
 
 /*
  * Mixer routing for the upstream "ZoomVangogh" sound card.
@@ -83,6 +87,9 @@ static size_t out_get_buffer_size(const struct audio_stream* stream);
 #define PATH_VOICE_SPEAKER "voice-speaker"
 #define PATH_VOICE_EARPIECE_MMODE2 "voice-earpiece-mmode2"
 #define PATH_VOICE_SPEAKER_MMODE2 "voice-speaker-mmode2"
+#define PATH_ULTRASOUND_INPUT "ultrasound-input"
+#define PATH_ULTRASOUND_PROXIMITY "ultrasound-proximity"
+#define PATH_ULTRASOUND_OUTPUT "ultrasound-proximity-output"
 
 /* Modem voice session IDs handed to the HAL through setParameters().
  * Subscription 1 runs in the VoiceMMode1 session (MVM "11C05000") and
@@ -116,6 +123,22 @@ static void set_mixer_int_by_name(struct mixer *mixer, const char *name, int val
     } else {
         ALOGI("%s: set \"%s\"=%d", __func__, name, value);
     }
+}
+
+/* The vendor ultrasound engine registers its own kcontrols; without them the
+ * kernel driver is not loaded and claiming the route was applied would fake a
+ * working sensor. */
+static bool mixer_control_exists(struct mixer *mixer, const char *name) {
+    unsigned int num_ctls = mixer_get_num_ctls(mixer);
+
+    for (unsigned int i = 0; i < num_ctls; i++) {
+        struct mixer_ctl *ctl = mixer_get_ctl(mixer, i);
+
+        if (ctl != NULL && strcmp(mixer_ctl_get_name(ctl), name) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static const char *get_output_path(audio_devices_t devices) {
@@ -416,6 +439,419 @@ static void stop_voice_session(struct alsa_audio_device *adev) {
     adev->voice_active = false;
     adev->voice_devices = AUDIO_DEVICE_NONE;
     ALOGI("%s: voice session stopped", __func__);
+}
+
+/*
+ * Elliptic Labs ultrasound proximity bridge.
+ *
+ * The vendor sensor HAL (sensors.elliptic.so -> libultrasound.so) does not
+ * program the mixer or the DSP itself: it connects to the audio HAL socket
+ * that init declares for this service ("socket audio_hw_socket seqpacket
+ * 0666 system system") and sends fixed 264-byte requests.  In 4.19 the
+ * audio HAL (audio.primary.lito.so) was the only party that applied the
+ * ultrasound mixer paths and ran the engine PCMs; this is the mainline
+ * equivalent:
+ *   - a request applies "ultrasound-input" (MultiMedia3 -> TX_CODEC_DMA_TX_4
+ *     on the TX macro), "ultrasound-proximity" (engine mode) and
+ *     "ultrasound-proximity-output" (RX_CODEC_DMA_RX_1 -> RX2 -> earpiece),
+ *   - the HAL opens the engine PCMs: MultiMedia3 is bidirectional, so one
+ *     PCM_OUT (chirp out of the earpiece) and one PCM_IN (echo from the
+ *     microphone) both run at 96 kHz mono, and their frontend prepare is
+ *     what starts the DPCM backends (see start_voice_session).
+ *
+ * Request layout (reverse engineered from the 4.19 blobs):
+ *   u32 command, u32 argument/offset, payload[...]
+ *     0x11: payload[0] = 0/1, stop/start the engine
+ *     0x12: argument = length of the NUL-terminated parameter string at
+ *           offset 8, forwarded to the HAL parameter parser (vsid, ...)
+ *     0x13: refresh the dynamic route overlay.  4.19 only; the mainline
+ *           libaudioroute has no overlay support, so it is a logged no-op.
+ * Every message is answered with 2 bytes; the client treats the first byte
+ * as success and retries up to three times otherwise.
+ */
+#define ULTRASOUND_CMD_ENABLE 0x11
+#define ULTRASOUND_CMD_SET_PARAMETERS 0x12
+#define ULTRASOUND_CMD_UPDATE_ROUTES 0x13
+
+/* must be called with adev->lock held */
+static int adev_ultrasound_enable(struct alsa_audio_device *adev) {
+    static const char *const paths[] = {
+        PATH_ULTRASOUND_INPUT, PATH_ULTRASOUND_PROXIMITY, PATH_ULTRASOUND_OUTPUT,
+    };
+    struct pcm_config config = {
+        .channels = 1,
+        .rate = ULTRASOUND_CODEC_SAMPLING_RATE,
+        .period_size = ULTRASOUND_PERIOD_SIZE,
+        .period_count = ULTRASOUND_PERIOD_COUNT,
+        .format = PCM_FORMAT_S16_LE,
+        .start_threshold = 0,
+        .stop_threshold = 0,
+        .silence_threshold = 0,
+        .avail_min = ULTRASOUND_PERIOD_SIZE,
+    };
+    int device;
+    size_t i;
+
+    if (adev->ultrasound_enabled) {
+        return 0;
+    }
+    if (adev->ar == NULL) {
+        return -ENODEV;
+    }
+    if (!mixer_control_exists(adev->mixer, "Ultrasound Enable")) {
+        ALOGE("%s: Elliptic engine not loaded (no \"Ultrasound Enable\" control)",
+              __func__);
+        return -ENODEV;
+    }
+    /* The engine, CS calls and earpiece/headset playback all go through the
+     * WCD9385 AIF1, and the engine needs it at 96 kHz while 4.19 could give
+     * it the separate AIF2.  One AIF1 cannot carry two rates, so refuse
+     * while the codec frontend is busy with a call, a microphone stream or
+     * AIF1 playback instead of reconfiguring (and glitching) it. */
+    if (adev->voice_active) {
+        ALOGE("%s: refusing, a call owns the codec AIF1", __func__);
+        return -EBUSY;
+    }
+    if (adev->capture_refs > 0) {
+        ALOGE("%s: refusing, a microphone stream owns the codec AIF1", __func__);
+        return -EBUSY;
+    }
+    if (adev->active_output != NULL &&
+        (adev->active_output->devices &
+         (AUDIO_DEVICE_OUT_EARPIECE | AUDIO_DEVICE_OUT_WIRED_HEADSET |
+          AUDIO_DEVICE_OUT_WIRED_HEADPHONE)) != 0) {
+        ALOGE("%s: refusing, earpiece/headset playback owns the codec AIF1", __func__);
+        return -EBUSY;
+    }
+
+    /* MultiMedia3 is the only frontend still idle next to MultiMedia1
+     * (playback) and MultiMedia2 (microphone). */
+    device = find_voice_pcm_device(adev->card, "MultiMedia3");
+    if (device < 0) {
+        ALOGE("%s: MultiMedia3 frontend not found on card %d", __func__, adev->card);
+        return -ENODEV;
+    }
+
+    for (i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        if (audio_route_apply_path(adev->ar, paths[i]) != 0) {
+            ALOGE("%s: failed to apply path \"%s\"", __func__, paths[i]);
+            goto reset_paths;
+        }
+    }
+    audio_route_update_mixer(adev->ar);
+
+    adev->ultrasound_pcm_out = pcm_open(adev->card, device, PCM_OUT, &config);
+    if (adev->ultrasound_pcm_out == NULL || !pcm_is_ready(adev->ultrasound_pcm_out)) {
+        ALOGE("%s: cannot open ultrasound playback: %s", __func__,
+              adev->ultrasound_pcm_out ? pcm_get_error(adev->ultrasound_pcm_out)
+                                       : "pcm_open failed");
+        goto error;
+    }
+    adev->ultrasound_pcm_in = pcm_open(adev->card, device, PCM_IN, &config);
+    if (adev->ultrasound_pcm_in == NULL || !pcm_is_ready(adev->ultrasound_pcm_in)) {
+        ALOGE("%s: cannot open ultrasound capture: %s", __func__,
+              adev->ultrasound_pcm_in ? pcm_get_error(adev->ultrasound_pcm_in)
+                                      : "pcm_open failed");
+        goto error;
+    }
+
+    /* Only the frontend prepare starts the DPCM backends, and nothing ever
+     * reads or writes these PCMs (the engine runs in the DSP), so both
+     * directions must be prepared explicitly, exactly like the voice
+     * frontend. */
+    if (pcm_prepare(adev->ultrasound_pcm_out) != 0 ||
+        pcm_prepare(adev->ultrasound_pcm_in) != 0) {
+        ALOGE("%s: cannot prepare the ultrasound PCMs (out: %s, in: %s)", __func__,
+              pcm_get_error(adev->ultrasound_pcm_out),
+              pcm_get_error(adev->ultrasound_pcm_in));
+        goto error;
+    }
+
+    adev->ultrasound_enabled = true;
+    ALOGI("%s: engine started (pcm device %d)", __func__, device);
+    return 0;
+
+error:
+    if (adev->ultrasound_pcm_in != NULL) {
+        pcm_close(adev->ultrasound_pcm_in);
+        adev->ultrasound_pcm_in = NULL;
+    }
+    if (adev->ultrasound_pcm_out != NULL) {
+        pcm_close(adev->ultrasound_pcm_out);
+        adev->ultrasound_pcm_out = NULL;
+    }
+reset_paths:
+    for (i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        audio_route_reset_path(adev->ar, paths[i]);
+    }
+    audio_route_update_mixer(adev->ar);
+    return -ENODEV;
+}
+
+/* must be called with adev->lock held */
+static void adev_ultrasound_disable(struct alsa_audio_device *adev) {
+    static const char *const paths[] = {
+        PATH_ULTRASOUND_INPUT, PATH_ULTRASOUND_PROXIMITY, PATH_ULTRASOUND_OUTPUT,
+    };
+    size_t i;
+
+    if (!adev->ultrasound_enabled && adev->ultrasound_pcm_in == NULL &&
+        adev->ultrasound_pcm_out == NULL) {
+        return;
+    }
+    /* "Ultrasound Enable"=0 makes the DSP engine ramp down first, then the
+     * data path is closed. */
+    if (adev->ar != NULL) {
+        for (i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+            audio_route_reset_path(adev->ar, paths[i]);
+        }
+        audio_route_update_mixer(adev->ar);
+    }
+    if (adev->ultrasound_pcm_in != NULL) {
+        pcm_close(adev->ultrasound_pcm_in);
+        adev->ultrasound_pcm_in = NULL;
+    }
+    if (adev->ultrasound_pcm_out != NULL) {
+        pcm_close(adev->ultrasound_pcm_out);
+        adev->ultrasound_pcm_out = NULL;
+    }
+    if (adev->ultrasound_enabled) {
+        adev->ultrasound_enabled = false;
+        ALOGI("%s: engine stopped", __func__);
+    }
+}
+
+static void adev_ultrasound_handle_message(struct alsa_audio_device *adev,
+                                           const uint8_t *msg, size_t len,
+                                           uint8_t *reply) {
+    uint32_t cmd;
+
+    reply[0] = 0;
+    reply[1] = 0;
+    if (len < sizeof(cmd)) {
+        ALOGW("%s: short message (%zu bytes)", __func__, len);
+        return;
+    }
+    memcpy(&cmd, msg, sizeof(cmd));
+
+    switch (cmd) {
+    case ULTRASOUND_CMD_ENABLE: {
+        bool enable;
+        int ret;
+
+        if (len < 9) {
+            ALOGW("%s: enable message without payload", __func__);
+            return;
+        }
+        enable = msg[8] != 0;
+        pthread_mutex_lock(&adev->lock);
+        if (enable) {
+            ret = adev_ultrasound_enable(adev);
+        } else {
+            adev_ultrasound_disable(adev);
+            ret = 0;
+        }
+        pthread_mutex_unlock(&adev->lock);
+        ALOGI("%s: ultrasound %s -> %s", __func__, enable ? "enable" : "disable",
+              ret == 0 ? "ok" : "failed");
+        if (ret == 0) {
+            reply[0] = 1;
+        }
+        break;
+    }
+    case ULTRASOUND_CMD_SET_PARAMETERS: {
+        char params[ULTRASOUND_MSG_SIZE];
+        uint32_t length;
+
+        if (len < 9) {
+            ALOGW("%s: parameter message without payload", __func__);
+            return;
+        }
+        memcpy(&length, msg + 4, sizeof(length));
+        if (length > len - 9) {
+            length = len - 9;
+        }
+        memcpy(params, msg + 8, length);
+        params[length] = '\0';
+        ALOGI("%s: parameter request \"%s\"", __func__, params);
+        adev_set_parameters(&adev->hw_device, params);
+        reply[0] = 1;
+        break;
+    }
+    case ULTRASOUND_CMD_UPDATE_ROUTES:
+        ALOGI("%s: dynamic route overlay requested, not supported", __func__);
+        reply[0] = 1;
+        break;
+    default:
+        ALOGW("%s: unknown command 0x%x", __func__, cmd);
+        reply[0] = 1;
+        break;
+    }
+}
+
+static void adev_ultrasound_server_loop(struct alsa_audio_device *adev) {
+    int clients[ULTRASOUND_MAX_CLIENTS];
+    struct pollfd fds[2 + ULTRASOUND_MAX_CLIENTS];
+    int slots[2 + ULTRASOUND_MAX_CLIENTS];
+    int i;
+
+    for (i = 0; i < ULTRASOUND_MAX_CLIENTS; i++) {
+        clients[i] = -1;
+    }
+
+    while (1) {
+        int nfds = 0, ret;
+
+        /* [0] listen socket, [1] shutdown pipe, [2..] clients.  Closed
+         * client slots stay in the array; poll() ignores fd -1. */
+        fds[nfds].fd = adev->ultrasound_listen_fd;
+        fds[nfds].events = POLLIN;
+        fds[nfds].revents = 0;
+        slots[nfds++] = -1;
+        fds[nfds].fd = adev->ultrasound_wakeup_fd[0];
+        fds[nfds].events = POLLIN;
+        fds[nfds].revents = 0;
+        slots[nfds++] = -2;
+        for (i = 0; i < ULTRASOUND_MAX_CLIENTS; i++) {
+            fds[nfds].fd = clients[i];
+            fds[nfds].events = POLLIN;
+            fds[nfds].revents = 0;
+            slots[nfds++] = i;
+        }
+
+        ret = poll(fds, nfds, -1);
+        if (ret < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            ALOGE("%s: poll failed: %s", __func__, strerror(errno));
+            break;
+        }
+        if (fds[1].revents != 0) {
+            break;
+        }
+        if ((fds[0].revents & POLLIN) != 0) {
+            int fd = accept(adev->ultrasound_listen_fd, NULL, NULL);
+            int slot = -1;
+
+            if (fd < 0) {
+                ALOGE("%s: accept failed: %s", __func__, strerror(errno));
+            } else {
+                for (i = 0; i < ULTRASOUND_MAX_CLIENTS; i++) {
+                    if (clients[i] < 0) {
+                        slot = i;
+                        break;
+                    }
+                }
+                if (slot < 0) {
+                    ALOGE("%s: no free client slot, refusing connection", __func__);
+                    close(fd);
+                } else {
+                    clients[slot] = fd;
+                    ALOGI("%s: sensor HAL connected (slot %d)", __func__, slot);
+                }
+            }
+        }
+        for (i = 2; i < nfds; i++) {
+            uint8_t msg[ULTRASOUND_MSG_SIZE + 1];
+            uint8_t reply[2];
+            int slot = slots[i];
+            ssize_t n;
+
+            if (clients[slot] < 0 || fds[i].revents == 0) {
+                continue;
+            }
+            n = recv(clients[slot], msg, sizeof(msg), 0);
+            if (n <= 0) {
+                bool any_left = false;
+
+                ALOGI("%s: sensor HAL disconnected (slot %d)", __func__, slot);
+                close(clients[slot]);
+                clients[slot] = -1;
+                for (int c = 0; c < ULTRASOUND_MAX_CLIENTS; c++) {
+                    any_left |= clients[c] >= 0;
+                }
+                if (!any_left) {
+                    /* Nobody can consume the engine output anymore. */
+                    pthread_mutex_lock(&adev->lock);
+                    adev_ultrasound_disable(adev);
+                    pthread_mutex_unlock(&adev->lock);
+                }
+                continue;
+            }
+            adev_ultrasound_handle_message(adev, msg, (size_t)n, reply);
+            if (send(clients[slot], reply, sizeof(reply), MSG_NOSIGNAL) !=
+                    (ssize_t)sizeof(reply)) {
+                ALOGW("%s: cannot send reply: %s", __func__, strerror(errno));
+            }
+        }
+    }
+
+    for (i = 0; i < ULTRASOUND_MAX_CLIENTS; i++) {
+        if (clients[i] >= 0) {
+            close(clients[i]);
+        }
+    }
+}
+
+static void *adev_ultrasound_server_thread(void *arg) {
+    adev_ultrasound_server_loop((struct alsa_audio_device *)arg);
+    return NULL;
+}
+
+static void adev_ultrasound_server_start(struct alsa_audio_device *adev) {
+    int fd = android_get_control_socket(ULTRASOUND_SOCKET_NAME);
+
+    if (fd < 0) {
+        ALOGE("%s: init did not pass \"%s\" (%s), ultrasound disabled", __func__,
+              ULTRASOUND_SOCKET_NAME, strerror(errno));
+        return;
+    }
+    /* init creates the socket node; the service only has to listen on it. */
+    if (listen(fd, ULTRASOUND_MAX_CLIENTS + 1) != 0) {
+        ALOGE("%s: listen on \"%s\" failed: %s", __func__, ULTRASOUND_SOCKET_NAME,
+              strerror(errno));
+        close(fd);
+        return;
+    }
+    if (pipe(adev->ultrasound_wakeup_fd) != 0) {
+        ALOGE("%s: pipe failed: %s", __func__, strerror(errno));
+        close(fd);
+        return;
+    }
+    adev->ultrasound_listen_fd = fd;
+    if (pthread_create(&adev->ultrasound_thread, NULL, adev_ultrasound_server_thread,
+                       adev) != 0) {
+        ALOGE("%s: cannot start the server thread", __func__);
+        close(adev->ultrasound_wakeup_fd[0]);
+        close(adev->ultrasound_wakeup_fd[1]);
+        adev->ultrasound_wakeup_fd[0] = adev->ultrasound_wakeup_fd[1] = -1;
+        close(fd);
+        adev->ultrasound_listen_fd = -1;
+        return;
+    }
+    adev->ultrasound_thread_started = true;
+    ALOGI("%s: serving \"%s\"", __func__, ULTRASOUND_SOCKET_NAME);
+}
+
+static void adev_ultrasound_server_stop(struct alsa_audio_device *adev) {
+    char c = 0;
+
+    if (adev->ultrasound_thread_started) {
+        if (write(adev->ultrasound_wakeup_fd[1], &c, 1) < 0) {
+            ALOGW("%s: cannot wake the server thread: %s", __func__, strerror(errno));
+        }
+        pthread_join(adev->ultrasound_thread, NULL);
+        adev->ultrasound_thread_started = false;
+        close(adev->ultrasound_listen_fd);
+        adev->ultrasound_listen_fd = -1;
+        close(adev->ultrasound_wakeup_fd[0]);
+        close(adev->ultrasound_wakeup_fd[1]);
+        adev->ultrasound_wakeup_fd[0] = adev->ultrasound_wakeup_fd[1] = -1;
+    }
+    pthread_mutex_lock(&adev->lock);
+    adev_ultrasound_disable(adev);
+    pthread_mutex_unlock(&adev->lock);
 }
 
 /* must be called with adev->lock held */
@@ -1585,6 +2021,8 @@ static int adev_close(hw_device_t *device)
 
     struct alsa_audio_device *adev = (struct alsa_audio_device *)device;
     release_aec(adev->aec);
+    /* Stop the sensor bridge before the routing objects it uses go away. */
+    adev_ultrasound_server_stop(adev);
     pthread_mutex_lock(&adev->lock);
     stop_voice_session(adev);
     pthread_mutex_unlock(&adev->lock);
@@ -1662,6 +2100,10 @@ static int adev_open(const hw_module_t* module, const char* name,
         goto error_2;
     }
     pthread_mutex_unlock(&adev->lock);
+
+    /* The Elliptic sensor HAL connects to this socket.  A failure here only
+     * disables the ultrasound proximity sensor; the HAL stays usable. */
+    adev_ultrasound_server_start(adev);
 
     return 0;
 

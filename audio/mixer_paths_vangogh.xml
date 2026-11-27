@@ -154,8 +154,18 @@
         <ctl name="Ultrasound Mode" value="784" />
     </path>
 
+    <!-- Earpiece as the ultrasound speaker: MultiMedia3 -> RX_CODEC_DMA_RX_1
+         -> RX2 -> RX INT0 -> CLSH -> RDAC3(RX1) -> EAR.  The last block is
+         the same analog chain as "earpiece-codec"; it is spelled out here
+         because the engine feeds RX2 (INT0_2), not RX0. -->
     <path name="ultrasound-proximity-output">
+        <ctl name="RX_CODEC_DMA_RX_1 Audio Mixer MultiMedia3" value="1" />
         <ctl name="RX_MACRO RX2 MUX" value="AIF1_PB" />
         <ctl name="RX INT0_2 MUX" value="RX2" />
+        <ctl name="RX INT0 DEM MUX" value="CLSH_DSM_OUT" />
+        <ctl name="RX_EAR Mode Switch" value="1" />
+        <ctl name="RDAC3_MUX" value="RX1" />
+        <ctl name="EAR_RDAC Switch" value="1" />
+        <ctl name="EAR_PA Volume" value="10" />
     </path>
 </mixer>

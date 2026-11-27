@@ -32,6 +32,7 @@
  */
 #define PORT_MULTIMEDIA1 0
 #define PORT_MULTIMEDIA2 1
+#define PORT_MULTIMEDIA3 2
 #define PORT_INTERNAL_SPEAKER 1
 
 /* Minimum granularity - Arbitrary but small value */
@@ -81,6 +82,19 @@
 #define SPEAKER_EQ_FILE "/vendor/etc/speaker_eq.fir"
 #define SPEAKER_MAX_EQ_LENGTH 512
 
+/* Elliptic Labs ultrasound proximity engine.
+ *
+ * The vendor sensor HAL does not program the DSP itself: it connects to the
+ * audio HAL socket declared by init and asks it to run the ultrasound
+ * engine (see the bridge notes in audio_hw.c).  Both directions run at
+ * 96 kHz mono S16_LE, like the vendor 4.19 HAL did. */
+#define ULTRASOUND_SOCKET_NAME "audio_hw_socket"
+#define ULTRASOUND_MSG_SIZE 264      /* fixed request size used by the sensor HAL */
+#define ULTRASOUND_MAX_CLIENTS 3
+#define ULTRASOUND_CODEC_SAMPLING_RATE 96000
+#define ULTRASOUND_PERIOD_SIZE 1024
+#define ULTRASOUND_PERIOD_COUNT 2
+
 struct audio_route;
 
 struct alsa_audio_device {
@@ -103,6 +117,17 @@ struct alsa_audio_device {
     struct pcm *voice_pcm_out;
     struct pcm *voice_pcm_in;
     char mvm_vsid[16];          /* modem VSID for the current CS call, "" if unknown */
+
+    /* Ultrasound bridge server (see the notes in audio_hw.c).  The thread
+     * owns the client sockets; the engine state and PCMs are only touched
+     * with 'lock' held. */
+    pthread_t ultrasound_thread;
+    bool ultrasound_thread_started;
+    int ultrasound_listen_fd;
+    int ultrasound_wakeup_fd[2];    /* pipe used to stop the poll() loop */
+    bool ultrasound_enabled;
+    struct pcm *ultrasound_pcm_out;
+    struct pcm *ultrasound_pcm_in;
 };
 
 struct alsa_stream_in {
