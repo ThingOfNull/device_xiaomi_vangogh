@@ -50,8 +50,16 @@ insmod $M/nq-nci.ko; log "insmod nq-nci rc=$?"
 setprop ctl.restart vendor.nfc_hal_service
 # IR blaster: QUPv3 SE11 SPI -> ir-spi -> /dev/lirc0 (AIDL IConsumerIr).
 insmod $M/rc-core.ko; insmod $M/spi-geni-qcom.ko; insmod $M/ir-spi.ko; log "insmod ir-spi rc=$?"
-# vendor.ir-default is disabled until the node exists (vg-ir.rc).
-[ -e /dev/lirc0 ] && { chown system:system /dev/lirc0; chmod 0660 /dev/lirc0; setprop vendor.vg.lirc_ready 1; }
+# vendor.ir-default is disabled until the node exists (vg-ir.rc).  devtmpfs
+# creates /dev/lirc0 asynchronously after insmod returns, so wait for it; a
+# missed node leaves system_server blocked in StartConsumerIrService.
+i=0; while [ ! -e /dev/lirc0 ] && [ $i -lt 50 ]; do i=$((i+1)); sleep 0.1; done
+if [ -e /dev/lirc0 ]; then
+    chown system:system /dev/lirc0; chmod 0660 /dev/lirc0; setprop vendor.vg.lirc_ready 1
+    log "lirc0 ready after ${i}x100ms"
+else
+    log "lirc0 missing after 5 s"
+fi
 # rfkill must be loaded exactly once, with its default state (unblocked).
 # The module param default_state is the desired RF state, not a "blocked"
 # flag: net/rfkill/core.c rfkill_init() calls
