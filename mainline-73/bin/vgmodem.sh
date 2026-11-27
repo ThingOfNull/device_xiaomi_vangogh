@@ -147,6 +147,13 @@ if [ -e /proc/asound/card0/id ]; then
 else
     log "card0 missing after 10s"
 fi
+# Elliptic ultrasound proximity: registers its mixer controls on the sound
+# card, which only appears once the ADSP is running, so wait for it.
+i=0; while [ ! -e /proc/asound/card0 ] && [ $i -lt 30 ]; do i=$((i+1)); sleep 1; done
+insmod $M/snd-soc-qcom-elliptic.ko card_index=0; log "insmod elliptic rc=$? (waited ${i}s for card0)"
+for n in /dev/elliptic0 /dev/elliptic1 /dev/elliptic_us_io /dev/elliptic_us_ctrl_io; do
+	[ -e $n ] && { chown system:system $n; chmod 0660 $n; }
+done
 insmod $M/ipa.ko; log "insmod ipa rc=$?"
 # IMS/VoLTE (ADR-045): netmgrd builds the rmnet_data* mux devices on top of
 # rmnet_ipa0 through the upstream rmnet driver (RTM_NEWLINK kind "rmnet").
@@ -237,11 +244,4 @@ if [ "$(settings get global wifi_on 2>/dev/null)" = "1" ]; then
     done
     log "wifi after $i boot scans: $(cmd wifi status 2>/dev/null | grep -m1 -oE 'Wifi is (connected|not connected|disabled)')"
 fi
-# Elliptic ultrasound proximity: registers its mixer controls on the sound
-# card, which only appears once the ADSP is running, so wait for it.
-i=0; while [ ! -e /proc/asound/card0 ] && [ $i -lt 90 ]; do i=$((i+1)); sleep 1; done
-insmod $M/snd-soc-qcom-elliptic.ko card_index=0; log "insmod elliptic rc=$? (waited ${i}s for card0)"
-for n in /dev/elliptic0 /dev/elliptic1 /dev/elliptic_us_io /dev/elliptic_us_ctrl_io; do
-	[ -e $n ] && { chown system:system $n; chmod 0660 $n; }
-done
 log "done wlan0=$([ -e /sys/class/net/wlan0 ] && echo yes || echo no)"
