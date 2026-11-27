@@ -149,9 +149,12 @@
         <ctl name="ADC3 Volume" value="12" />
     </path>
 
+    <!-- "Ultrasound Enable" is an Off/On enum, not a boolean.  "Ultrasound
+         Mode" is left unset: both the vendor and the mainline driver declare
+         it as a 0..255 control, so the old value 784 would be rejected by
+         ALSA and abort the whole path.  The engine's default mode applies. -->
     <path name="ultrasound-proximity">
-        <ctl name="Ultrasound Enable" value="1" />
-        <ctl name="Ultrasound Mode" value="784" />
+        <ctl name="Ultrasound Enable" value="On" />
     </path>
 
     <!-- Earpiece as the ultrasound speaker: MultiMedia3 -> RX_CODEC_DMA_RX_1
