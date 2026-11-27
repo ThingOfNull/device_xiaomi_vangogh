@@ -48,6 +48,16 @@ setprop ctl.restart vendor.qti.vibrator
 insmod $M/nq-nci.ko; log "insmod nq-nci rc=$?"
 [ -e /dev/nq-nci ] && { chown nfc:nfc /dev/nq-nci; chmod 0660 /dev/nq-nci; }
 setprop ctl.restart vendor.nfc_hal_service
+# IR blaster: QUPv3 SE11 SPI -> ir-spi -> /dev/lirc0 (AIDL IConsumerIr).
+insmod $M/rc-core.ko; insmod $M/spi-geni-qcom.ko; insmod $M/ir-spi.ko; log "insmod ir-spi rc=$?"
+[ -e /dev/lirc0 ] && { chown system:system /dev/lirc0; chmod 0660 /dev/lirc0; }
+# Elliptic ultrasound proximity: registers its mixer controls on the sound
+# card, so wait for the card before loading.
+i=0; while [ ! -e /proc/asound/card0 ] && [ $i -lt 30 ]; do i=$((i+1)); sleep 1; done
+insmod $M/snd-soc-qcom-elliptic.ko card_index=0; log "insmod elliptic rc=$?"
+for n in /dev/elliptic0 /dev/elliptic1 /dev/elliptic_us_io /dev/elliptic_us_ctrl_io; do
+	[ -e $n ] && { chown system:system $n; chmod 0660 $n; }
+done
 # rfkill must be loaded exactly once, with its default state (unblocked).
 # The module param default_state is the desired RF state, not a "blocked"
 # flag: net/rfkill/core.c rfkill_init() calls
