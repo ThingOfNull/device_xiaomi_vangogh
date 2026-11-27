@@ -1,0 +1,22 @@
+/*
+ * Re-declaration of the vendor QTI QCRIL OEM hook response callback.
+ *
+ * Stock signature (from the ABI of
+ * /vendor/lib64/vendor.qti.hardware.radio.qcrilhook@1.0.so):
+ *   oneway oemHookRawResponse(int32_t serial,
+ *                             android.hardware.radio@1.0::RadioError errorCode,
+ *                             vec<uint8_t> data)
+ *
+ * errorCode is declared here as int32_t instead of the radio@1.0 enum so that
+ * this vendor lib does not depend on android.hardware.radio@1.0 (which is not
+ * vendor_available in this tree). HIDL enums are encoded as int32 on the wire,
+ * so the marshalling is byte-identical.
+ *
+ * The stock server does not put a "QOEMHOOK" header on responses: `data` is
+ * the bare QCRIL payload.
+ */
+package vendor.qti.hardware.radio.qcrilhook@1.0;
+
+interface IQtiOemHookResponse {
+    oneway oemHookRawResponse(int32_t serial, int32_t errorCode, vec<uint8_t> data);
+};

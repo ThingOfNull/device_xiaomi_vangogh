@@ -1,0 +1,13 @@
+hidl_interface {
+    name: "vendor.qti.hardware.radio.qcrilhook@1.0",
+    root: "vendor.qti.hardware.radio",
+    srcs: [
+        "IQtiOemHook.hal",
+        "IQtiOemHookResponse.hal",
+        "IQtiOemHookIndication.hal",
+    ],
+    interfaces: [
+        "android.hidl.base@1.0",
+    ],
+    gen_java: false,
+}

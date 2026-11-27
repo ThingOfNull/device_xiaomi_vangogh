@@ -1,0 +1,12 @@
+/*
+ * Re-declaration of the vendor QTI QCRIL OEM hook indication callback.
+ *
+ * Stock signature (from the ABI of
+ * /vendor/lib64/vendor.qti.hardware.radio.qcrilhook@1.0.so):
+ *   oneway oemHookRawIndication(vec<uint8_t> data)
+ */
+package vendor.qti.hardware.radio.qcrilhook@1.0;
+
+interface IQtiOemHookIndication {
+    oneway oemHookRawIndication(vec<uint8_t> data);
+};

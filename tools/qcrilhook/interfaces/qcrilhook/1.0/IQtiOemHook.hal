@@ -1,0 +1,36 @@
+/*
+ * Re-declaration of the vendor QTI QCRIL OEM hook HIDL interface.
+ *
+ * This package is NOT vendored in the LineageOS 23 tree. The interface below
+ * was reconstructed from the ABI of the stock binary
+ * /vendor/lib64/vendor.qti.hardware.radio.qcrilhook@1.0.so:
+ *   - descriptor  : vendor.qti.hardware.radio.qcrilhook@1.0::IQtiOemHook
+ *   - interface hash (stock build): ec7fd79ed02dfa85bc499426adae3ebe42516562fa14f5d07626259e9b6e6037
+ *   - methods, in declaration order (= transaction codes):
+ *       setCallback        -> code 1
+ *       oemHookRawRequest  -> code 2, oneway (TF_ONE_WAY)
+ *
+ * Because the locally regenerated interface hash will not match the stock one,
+ * clients must NOT use IQtiOemHook::getService() (it verifies the hash);
+ * fetch the binder from servicemanager and use IQtiOemHook::castFrom().
+ */
+package vendor.qti.hardware.radio.qcrilhook@1.0;
+
+import IQtiOemHookResponse;
+import IQtiOemHookIndication;
+
+interface IQtiOemHook {
+    setCallback(IQtiOemHookResponse callback, IQtiOemHookIndication indication);
+
+    /**
+     * Raw QCRIL OEM hook request (fire-and-forget; reply arrives through
+     * IQtiOemHookResponse::oemHookRawResponse).
+     *
+     * data layout (all little-endian):
+     *   char[8]  "QOEMHOOK"
+     *   int32    event id (0x80000 < id < 0x90000, or 0x90000 < id < 0xa0000)
+     *   int32    payload length
+     *   uint8[]  payload
+     */
+    oneway oemHookRawRequest(int32_t serial, vec<uint8_t> data);
+};

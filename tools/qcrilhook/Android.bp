@@ -1,0 +1,25 @@
+// QCRIL OEM hook probe tool for Xiaomi vangogh (SM7250).
+//
+cc_binary {
+    name: "vg-qcrilhook",
+    vendor: true,
+    srcs: [
+        "qcrilhook.cpp",
+    ],
+    // The generated interface is linked statically on purpose: the device
+    // already ships its own vendor.qti.hardware.radio.qcrilhook@1.0.so with
+    // the same SONAME but a different response signature (RadioError vs
+    // int32_t). A shared link would resolve our symbols against the stock
+    // library at runtime and fail.
+    static_libs: [
+        "vendor.qti.hardware.radio.qcrilhook@1.0",
+    ],
+    shared_libs: [
+        "libbase",
+        "libcutils",
+        "libhidlbase",
+        "liblog",
+        "libutils",
+    ],
+    cpp_std: "gnu++17",
+}
