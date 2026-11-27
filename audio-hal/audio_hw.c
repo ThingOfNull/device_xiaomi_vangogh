@@ -62,6 +62,8 @@ static int adev_get_microphones(const struct audio_hw_device* dev,
                                 size_t* mic_count);
 static size_t out_get_buffer_size(const struct audio_stream* stream);
 static int adev_set_parameters(struct audio_hw_device* dev, const char* kvpairs);
+static void adev_ultrasound_yield(struct alsa_audio_device *adev, const char *owner);
+static void adev_ultrasound_resume(struct alsa_audio_device *adev);
 
 /*
  * Mixer routing for the upstream "ZoomVangogh" sound card.
@@ -181,6 +183,13 @@ static bool is_voice_output_device(audio_devices_t devices) {
                        AUDIO_DEVICE_OUT_WIRED_HEADPHONE)) != 0;
 }
 
+/* Outputs that play through the WCD9385 AIF1, which the ultrasound engine
+ * also needs (the speaker goes to the WSA amplifiers instead). */
+static bool output_uses_codec_aif1(audio_devices_t devices) {
+    return (devices & (AUDIO_DEVICE_OUT_EARPIECE | AUDIO_DEVICE_OUT_WIRED_HEADSET |
+                       AUDIO_DEVICE_OUT_WIRED_HEADPHONE)) != 0;
+}
+
 /* must be called with adev->lock held */
 static void adev_apply_output_path(struct alsa_audio_device *adev, const char *path) {
     if (adev->ar == NULL) {
@@ -210,6 +219,7 @@ static void adev_apply_capture_path(struct alsa_audio_device *adev) {
      * AEC/ECHO_REFERENCE stream, or a voice uplink) share it.  The mixer
      * controls are only programmed on the 0 -> 1 transition. */
     if (adev->capture_refs == 0) {
+        adev_ultrasound_yield(adev, "a microphone stream");
         if (audio_route_apply_and_update_path(adev->ar, PATH_HANDSET_MIC) != 0) {
             ALOGE("%s: failed to apply path \"%s\"", __func__, PATH_HANDSET_MIC);
             return;
@@ -239,6 +249,7 @@ static void adev_reset_capture_path(struct alsa_audio_device *adev) {
     } else {
         audio_route_reset_and_update_path(adev->ar, PATH_HANDSET_MIC);
     }
+    adev_ultrasound_resume(adev);
 }
 
 /* Force the cached output path back onto the mixer without disturbing the
@@ -366,6 +377,10 @@ static int start_voice_session(struct alsa_audio_device *adev) {
         adev->voice_devices = AUDIO_DEVICE_OUT_EARPIECE;
     }
 
+    /* A call always wins over the proximity engine: both need the codec
+     * AIF1 and the earpiece chain. */
+    adev_ultrasound_yield(adev, "a call");
+
     /* q6voice latches the RX/TX AFE ports when the CVP session starts (the
      * second substream open), so the voice path must be applied before the
      * PCMs are opened. */
@@ -416,6 +431,7 @@ error:
         audio_route_reset_and_update_path(adev->ar, adev->current_path);
     }
     adev->current_path[0] = '\0';
+    adev_ultrasound_resume(adev);
     return -ENODEV;
 }
 
@@ -439,6 +455,7 @@ static void stop_voice_session(struct alsa_audio_device *adev) {
     adev->voice_active = false;
     adev->voice_devices = AUDIO_DEVICE_NONE;
     ALOGI("%s: voice session stopped", __func__);
+    adev_ultrasound_resume(adev);
 }
 
 /*
@@ -517,9 +534,7 @@ static int adev_ultrasound_enable(struct alsa_audio_device *adev) {
         return -EBUSY;
     }
     if (adev->active_output != NULL &&
-        (adev->active_output->devices &
-         (AUDIO_DEVICE_OUT_EARPIECE | AUDIO_DEVICE_OUT_WIRED_HEADSET |
-          AUDIO_DEVICE_OUT_WIRED_HEADPHONE)) != 0) {
+        output_uses_codec_aif1(adev->active_output->devices)) {
         ALOGE("%s: refusing, earpiece/headset playback owns the codec AIF1", __func__);
         return -EBUSY;
     }
@@ -621,6 +636,39 @@ static void adev_ultrasound_disable(struct alsa_audio_device *adev) {
     }
 }
 
+/*
+ * The engine shares the codec AIF1 and the earpiece chain with calls,
+ * microphone streams and earpiece/headset playback, and the mainline wcd938x
+ * has no second AIF to give it.  Those always take priority: the engine is
+ * stopped when one of them starts and restarted once the codec is free again,
+ * as long as the sensor HAL still asks for it (ultrasound_requested).
+ * Both must be called with adev->lock held.
+ */
+static void adev_ultrasound_yield(struct alsa_audio_device *adev, const char *owner) {
+    if (!adev->ultrasound_enabled) {
+        return;
+    }
+    ALOGI("%s: pausing the engine for %s", __func__, owner);
+    adev_ultrasound_disable(adev);
+}
+
+static void adev_ultrasound_resume(struct alsa_audio_device *adev) {
+    if (!adev->ultrasound_requested || adev->ultrasound_enabled) {
+        return;
+    }
+    /* A device or VSID switch restarts the voice session (stop, then start)
+     * while the mode stays IN_CALL; do not bounce the engine in between.
+     * adev_set_mode() updates the mode before stopping the call. */
+    if (adev->mode == AUDIO_MODE_IN_CALL) {
+        return;
+    }
+    /* adev_ultrasound_enable() refuses (-EBUSY) while anything else still
+     * owns AIF1; the next release retries. */
+    if (adev_ultrasound_enable(adev) == 0) {
+        ALOGI("%s: engine resumed", __func__);
+    }
+}
+
 static void adev_ultrasound_handle_message(struct alsa_audio_device *adev,
                                            const uint8_t *msg, size_t len,
                                            uint8_t *reply) {
@@ -645,6 +693,7 @@ static void adev_ultrasound_handle_message(struct alsa_audio_device *adev,
         }
         enable = msg[8] != 0;
         pthread_mutex_lock(&adev->lock);
+        adev->ultrasound_requested = enable;
         if (enable) {
             ret = adev_ultrasound_enable(adev);
         } else {
@@ -652,9 +701,12 @@ static void adev_ultrasound_handle_message(struct alsa_audio_device *adev,
             ret = 0;
         }
         pthread_mutex_unlock(&adev->lock);
+        /* -EBUSY: a call, recording or earpiece playback owns AIF1.  The
+         * request is kept and the engine starts once it is released, so
+         * report success rather than make the client retry and give up. */
         ALOGI("%s: ultrasound %s -> %s", __func__, enable ? "enable" : "disable",
-              ret == 0 ? "ok" : "failed");
-        if (ret == 0) {
+              ret == 0 ? "ok" : ret == -EBUSY ? "deferred" : "failed");
+        if (ret == 0 || ret == -EBUSY) {
             reply[0] = 1;
         }
         break;
@@ -772,8 +824,10 @@ static void adev_ultrasound_server_loop(struct alsa_audio_device *adev) {
                     any_left |= clients[c] >= 0;
                 }
                 if (!any_left) {
-                    /* Nobody can consume the engine output anymore. */
+                    /* Nobody can consume the engine output anymore, and a
+                     * paused request must not be resumed for a dead client. */
                     pthread_mutex_lock(&adev->lock);
+                    adev->ultrasound_requested = false;
                     adev_ultrasound_disable(adev);
                     pthread_mutex_unlock(&adev->lock);
                 }
@@ -850,6 +904,8 @@ static void adev_ultrasound_server_stop(struct alsa_audio_device *adev) {
         adev->ultrasound_wakeup_fd[0] = adev->ultrasound_wakeup_fd[1] = -1;
     }
     pthread_mutex_lock(&adev->lock);
+    /* No client is left: nothing may restart the engine during teardown. */
+    adev->ultrasound_requested = false;
     adev_ultrasound_disable(adev);
     pthread_mutex_unlock(&adev->lock);
 }
@@ -976,6 +1032,9 @@ static int start_output_stream(struct alsa_stream_out *out)
     /* Route MultiMedia1 to the current output device (speaker/earpiece/
      * headphones).  During a CS call the voice path owns the mixer. */
     if (!adev->voice_active) {
+        if (output_uses_codec_aif1(out->devices)) {
+            adev_ultrasound_yield(adev, "earpiece/headset playback");
+        }
         adev_apply_output_path(adev, get_output_path(out->devices));
     }
 
@@ -1061,6 +1120,7 @@ static int do_output_standby(struct alsa_stream_out *out)
         out->pcm = NULL;
         adev->active_output = NULL;
         out->standby = 1;
+        adev_ultrasound_resume(adev);
     }
     aec_set_spk_running(adev->aec, false);
     return 0;
@@ -1108,7 +1168,18 @@ static int out_set_parameters(struct audio_stream *stream, const char *kvpairs)
             if (adev->mode == AUDIO_MODE_IN_CALL) {
                 adev_update_voice_device(adev, out->devices);
             } else if (!adev->voice_active) {
+                /* Applying an earpiece/headset path rewrites the EAR chain
+                 * the engine plays through, even with the stream in
+                 * standby. */
+                bool aif1 = output_uses_codec_aif1(out->devices);
+
+                if (aif1) {
+                    adev_ultrasound_yield(adev, "earpiece/headset playback");
+                }
                 adev_apply_output_path(adev, get_output_path(out->devices));
+                if (!aif1) {
+                    adev_ultrasound_resume(adev);
+                }
             }
         }
         pthread_mutex_unlock(&out->lock);

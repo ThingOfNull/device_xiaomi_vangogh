@@ -125,7 +125,8 @@ struct alsa_audio_device {
     bool ultrasound_thread_started;
     int ultrasound_listen_fd;
     int ultrasound_wakeup_fd[2];    /* pipe used to stop the poll() loop */
-    bool ultrasound_enabled;
+    bool ultrasound_enabled;    /* the engine is running */
+    bool ultrasound_requested;  /* the sensor HAL wants it running */
     struct pcm *ultrasound_pcm_out;
     struct pcm *ultrasound_pcm_in;
 };
