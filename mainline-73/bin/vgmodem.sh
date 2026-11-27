@@ -51,13 +51,8 @@ setprop ctl.restart vendor.nfc_hal_service
 # IR blaster: QUPv3 SE11 SPI -> ir-spi -> /dev/lirc0 (AIDL IConsumerIr).
 insmod $M/rc-core.ko; insmod $M/spi-geni-qcom.ko; insmod $M/ir-spi.ko; log "insmod ir-spi rc=$?"
 [ -e /dev/lirc0 ] && { chown system:system /dev/lirc0; chmod 0660 /dev/lirc0; }
-# Elliptic ultrasound proximity: registers its mixer controls on the sound
-# card, so wait for the card before loading.
-i=0; while [ ! -e /proc/asound/card0 ] && [ $i -lt 30 ]; do i=$((i+1)); sleep 1; done
-insmod $M/snd-soc-qcom-elliptic.ko card_index=0; log "insmod elliptic rc=$?"
-for n in /dev/elliptic0 /dev/elliptic1 /dev/elliptic_us_io /dev/elliptic_us_ctrl_io; do
-	[ -e $n ] && { chown system:system $n; chmod 0660 $n; }
-done
+# vendor.ir-default (class hal) starts before /dev/lirc0 exists and exits.
+setprop ctl.restart vendor.ir-default
 # rfkill must be loaded exactly once, with its default state (unblocked).
 # The module param default_state is the desired RF state, not a "blocked"
 # flag: net/rfkill/core.c rfkill_init() calls
@@ -242,4 +237,11 @@ if [ "$(settings get global wifi_on 2>/dev/null)" = "1" ]; then
     done
     log "wifi after $i boot scans: $(cmd wifi status 2>/dev/null | grep -m1 -oE 'Wifi is (connected|not connected|disabled)')"
 fi
+# Elliptic ultrasound proximity: registers its mixer controls on the sound
+# card, which only appears once the ADSP is running, so wait for it.
+i=0; while [ ! -e /proc/asound/card0 ] && [ $i -lt 90 ]; do i=$((i+1)); sleep 1; done
+insmod $M/snd-soc-qcom-elliptic.ko card_index=0; log "insmod elliptic rc=$? (waited ${i}s for card0)"
+for n in /dev/elliptic0 /dev/elliptic1 /dev/elliptic_us_io /dev/elliptic_us_ctrl_io; do
+	[ -e $n ] && { chown system:system $n; chmod 0660 $n; }
+done
 log "done wlan0=$([ -e /sys/class/net/wlan0 ] && echo yes || echo no)"
