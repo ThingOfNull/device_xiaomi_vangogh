@@ -50,9 +50,8 @@ insmod $M/nq-nci.ko; log "insmod nq-nci rc=$?"
 setprop ctl.restart vendor.nfc_hal_service
 # IR blaster: QUPv3 SE11 SPI -> ir-spi -> /dev/lirc0 (AIDL IConsumerIr).
 insmod $M/rc-core.ko; insmod $M/spi-geni-qcom.ko; insmod $M/ir-spi.ko; log "insmod ir-spi rc=$?"
-[ -e /dev/lirc0 ] && { chown system:system /dev/lirc0; chmod 0660 /dev/lirc0; }
-# vendor.ir-default (class hal) starts before /dev/lirc0 exists and exits.
-setprop ctl.restart vendor.ir-default
+# vendor.ir-default is disabled until the node exists (vg-ir.rc).
+[ -e /dev/lirc0 ] && { chown system:system /dev/lirc0; chmod 0660 /dev/lirc0; setprop vendor.vg.lirc_ready 1; }
 # rfkill must be loaded exactly once, with its default state (unblocked).
 # The module param default_state is the desired RF state, not a "blocked"
 # flag: net/rfkill/core.c rfkill_init() calls

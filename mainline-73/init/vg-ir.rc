@@ -1,0 +1,15 @@
+# The IR blaster node /dev/lirc0 is created by the ir-spi module, which
+# vgmodem.sh loads well after class hal starts.  The Lineage IConsumerIr
+# service exits when it cannot open the node, so started early it crash
+# loops and trips sys.init.updatable_crashing (whole-device reboot).
+# Keep it disabled and start it once vgmodem.sh reports the node is ready.
+service vendor.ir-default /vendor/bin/hw/android.hardware.ir-service.lineage
+    class hal
+    user system
+    group system
+    shutdown critical
+    override
+    disabled
+
+on property:vendor.vg.lirc_ready=1
+    start vendor.ir-default
