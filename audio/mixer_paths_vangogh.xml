@@ -141,12 +141,17 @@
              MultiMedia1 (playback) and MultiMedia2 (mic).  The flag is
              inert unless the sensor opens MultiMedia3 at 96 kHz. -->
         <ctl name="MultiMedia3 Mixer TX_CODEC_DMA_TX_4" value="1" />
+        <!-- ADC3 defaults to NO_HDR34 -> ADC3 MUX -> AMIC4/AMIC6, neither of
+             which has a MIC BIAS on vangogh (only AMIC1/2/5 do).  HDR34
+             routes ADC3 from AMIC5 (MIC BIAS3), as the vendor path does
+             (mixer_paths_mtp.xml "ultrasound-input"). -->
+        <ctl name="HDR34 MUX" value="HDR34" />
         <ctl name="ADC3 Switch" value="1" />
         <ctl name="ADC3_MIXER Switch" value="1" />
         <ctl name="TX SMIC MUX2" value="ADC2" />
         <ctl name="TX DEC2 MUX" value="SWR_MIC" />
         <ctl name="TX_AIF1_CAP Mixer DEC2" value="1" />
-        <ctl name="ADC3 Volume" value="12" />
+        <ctl name="ADC3 Volume" value="8" />
     </path>
 
     <!-- "Ultrasound Enable" is an Off/On enum, not a boolean.  "Ultrasound
@@ -154,6 +159,10 @@
          it as a 0..255 control, so the old value 784 would be rejected by
          ALSA and abort the whole path.  The engine's default mode applies. -->
     <path name="ultrasound-proximity">
+        <!-- Starts AFE pseudo-port 0x8001, the engine's data port in the DSP
+             (elliptic_mixer.c rx_port_set -> elliptic_open_port); the vendor
+             "ultrasound-on" path sets it. -->
+        <ctl name="Ultrasound Rx Port" value="On" />
         <ctl name="Ultrasound Enable" value="On" />
     </path>
 
