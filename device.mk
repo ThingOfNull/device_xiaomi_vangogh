@@ -111,7 +111,8 @@ VANGOGH_73_MODULES := \
     system_heap cma_heap \
     mc videodev videobuf2-common videobuf2-memops videobuf2-v4l2 \
     videobuf2-dma-sg v4l2-async v4l2-fwnode v4l2-cci i2c-qcom-cci \
-    camcc-sm7250 qcom-pm8008 qcom-pm8008-regulator ov8856 ov16a1q qcom-camss
+    camcc-sm7250 qcom-pm8008 qcom-pm8008-regulator ov8856 ov16a1q qcom-camss \
+    led-class-flash leds-qcom-flash aw8624 nq-nci
 
 # Camera modules (ADR-040): loaded at boot by vgmodem.sh before the libcamera
 # HAL probes /dev/media0.  ov48b2q is disabled in the DT (never ACKs on CCI0).
