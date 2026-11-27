@@ -138,6 +138,10 @@ PRODUCT_COPY_FILES += \
     $(VANGOGH_73_DIR)/init/vgsh.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vgsh.rc \
     $(VANGOGH_73_DIR)/init/vgserial.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vgserial.rc
 
+# [IR 2026-11-27] /dev/lirc0 发射自检工具（与 AIDL IR 服务走同一条路径）。
+PRODUCT_PACKAGES += \
+    vg-ir-test
+
 # 4.19 HAL rc 覆盖（make-vendor-l23-wifi8.sh）：wifi HAL 等 wlan0 就绪再由
 # vgmodem.sh 启动；QTI BT HAL 与 7.3 内核 HCI 栈抢同一个 UART，必须禁掉。
 PRODUCT_COPY_FILES += \

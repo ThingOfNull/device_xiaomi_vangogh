@@ -1,0 +1,12 @@
+// IR blaster bring-up helper: drives /dev/lirc0 the same way the Lineage AIDL
+// IR service (hardware/lineage/interfaces/ir) does.
+cc_binary {
+    name: "vg-ir-test",
+    srcs: ["vg-ir-test.c"],
+    cflags: [
+        "-Wall",
+        "-Werror",
+        "-Wextra",
+    ],
+    vendor: true,
+}
