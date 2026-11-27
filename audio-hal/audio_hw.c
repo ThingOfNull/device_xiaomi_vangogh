@@ -218,6 +218,33 @@ static void adev_reset_capture_path(struct alsa_audio_device *adev) {
     }
 }
 
+/* Force the cached output path back onto the mixer without disturbing the
+ * libaudioroute refcount.  pcm_open() fails with "no backend DAIs enabled
+ * for MultiMedia1" when the DSP route to the backend is missing even though
+ * adev->current_path still claims it is applied; rewriting the controls is
+ * the only way to recover.  Mirrors the voice-aware sequence above.
+ * must be called with adev->lock held */
+static void adev_force_output_path(struct alsa_audio_device *adev) {
+    if (adev->ar == NULL || adev->current_path[0] == '\0') {
+        return;
+    }
+    ALOGI("%s: re-applying output path \"%s\"", __func__, adev->current_path);
+    audio_route_reset_path(adev->ar, adev->current_path);
+    audio_route_apply_path(adev->ar, adev->current_path);
+    audio_route_update_mixer(adev->ar);
+}
+
+/* Same recovery for the capture route.  must be called with adev->lock held */
+static void adev_force_capture_path(struct alsa_audio_device *adev) {
+    if (adev->ar == NULL || adev->capture_refs == 0) {
+        return;
+    }
+    ALOGI("%s: re-applying capture path \"%s\"", __func__, PATH_HANDSET_MIC);
+    audio_route_reset_path(adev->ar, PATH_HANDSET_MIC);
+    audio_route_apply_path(adev->ar, PATH_HANDSET_MIC);
+    audio_route_update_mixer(adev->ar);
+}
+
 static bool is_aec_input(const struct alsa_stream_in* in) {
     /* If AEC is in the app, only configure based on ECHO_REFERENCE spec.
      * If AEC is in the HAL, configure using the given mic stream. */
@@ -526,6 +553,12 @@ static int start_output_stream(struct alsa_stream_out *out)
                 pcm_close(out->pcm);
                 out->pcm = NULL;
             }
+            /* First failure: the cached route may be stale (e.g. the
+             * backend was disabled by a voice/session switch).  Force it
+             * back before spending the remaining retries. */
+            if (pcm_retry_count == PCM_OPEN_RETRIES && !adev->voice_active) {
+                adev_force_output_path(adev);
+            }
             if (--pcm_retry_count == 0) {
                 ALOGE("Failed to open pcm_out after %d tries", PCM_OPEN_RETRIES);
                 return -ENODEV;
@@ -802,6 +835,9 @@ static int start_input_stream(struct alsa_stream_in *in)
             if (in->pcm != NULL) {
                 pcm_close(in->pcm);
                 in->pcm = NULL;
+            }
+            if (pcm_retry_count == PCM_OPEN_RETRIES) {
+                adev_force_capture_path(adev);
             }
             if (--pcm_retry_count == 0) {
                 ALOGE("Failed to open pcm_in after %d tries", PCM_OPEN_RETRIES);
