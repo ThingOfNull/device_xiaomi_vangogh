@@ -96,7 +96,7 @@ struct alsa_audio_device {
     int card;
     struct audio_route *ar;
     char current_path[32];      /* playback path currently applied, "" if none */
-    bool capture_path_active;
+    int capture_refs;           /* # of active capture streams sharing the mic route */
     audio_mode_t mode;
     bool voice_active;
     audio_devices_t voice_devices;

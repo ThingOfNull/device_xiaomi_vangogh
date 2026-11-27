@@ -125,4 +125,37 @@
         <ctl name="SEC_MI2S_RX Audio Mixer MultiMedia1" value="1" />
         <ctl name="VoiceMMode2 Capture Mixer TX_CODEC_DMA_TX_3" value="1" />
     </path>
+
+    <!-- Elliptic Labs ultrasound proximity sensor (7.3 mainline).
+         The vendor 4.19 tree drove the engine on TX_CDC_DMA_TX_4 /
+         RX_CDC_DMA_RX_1 through AIF2 at 96 kHz using dedicated
+         "TX_CDC_DMA_TX_4 SampleRate/Channels" kcontrols.  The mainline
+         q6afe has no such controls: the port format now comes from
+         hw_params, so the capture must be opened at 96 kHz by whoever
+         drives the sensor.  The mainline wcd938x only exposes AIF1, so
+         the 4.19 "*_AIF2_CAP Mixer DEC2" and "AIF2_PB" become AIF1 here
+         (mirrors the us-*-dai-link codec entries).  These paths are
+         applied on demand only; none is part of a default route. -->
+    <path name="ultrasound-input">
+        <!-- Front end: MultiMedia3 is the only FE still idle next to
+             MultiMedia1 (playback) and MultiMedia2 (mic).  The flag is
+             inert unless the sensor opens MultiMedia3 at 96 kHz. -->
+        <ctl name="MultiMedia3 Mixer TX_CODEC_DMA_TX_4" value="1" />
+        <ctl name="ADC3 Switch" value="1" />
+        <ctl name="ADC3_MIXER Switch" value="1" />
+        <ctl name="TX SMIC MUX2" value="ADC2" />
+        <ctl name="TX DEC2 MUX" value="SWR_MIC" />
+        <ctl name="TX_AIF1_CAP Mixer DEC2" value="1" />
+        <ctl name="ADC3 Volume" value="12" />
+    </path>
+
+    <path name="ultrasound-proximity">
+        <ctl name="Ultrasound Enable" value="1" />
+        <ctl name="Ultrasound Mode" value="784" />
+    </path>
+
+    <path name="ultrasound-proximity-output">
+        <ctl name="RX_MACRO RX2 MUX" value="AIF1_PB" />
+        <ctl name="RX INT0_2 MUX" value="RX2" />
+    </path>
 </mixer>

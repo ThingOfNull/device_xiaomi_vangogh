@@ -180,20 +180,29 @@ static void adev_apply_output_path(struct alsa_audio_device *adev, const char *p
 
 /* must be called with adev->lock held */
 static void adev_apply_capture_path(struct alsa_audio_device *adev) {
-    if (adev->ar == NULL || adev->capture_path_active) {
+    if (adev->ar == NULL) {
         return;
     }
-    if (audio_route_apply_and_update_path(adev->ar, PATH_HANDSET_MIC) != 0) {
-        ALOGE("%s: failed to apply path \"%s\"", __func__, PATH_HANDSET_MIC);
-        return;
+    /* Refcount the route so several capture streams (app recorder + an
+     * AEC/ECHO_REFERENCE stream, or a voice uplink) share it.  The mixer
+     * controls are only programmed on the 0 -> 1 transition. */
+    if (adev->capture_refs == 0) {
+        if (audio_route_apply_and_update_path(adev->ar, PATH_HANDSET_MIC) != 0) {
+            ALOGE("%s: failed to apply path \"%s\"", __func__, PATH_HANDSET_MIC);
+            return;
+        }
+        ALOGI("%s: applied path \"%s\"", __func__, PATH_HANDSET_MIC);
     }
-    adev->capture_path_active = true;
-    ALOGI("%s: applied path \"%s\"", __func__, PATH_HANDSET_MIC);
+    adev->capture_refs++;
 }
 
 /* must be called with adev->lock held */
 static void adev_reset_capture_path(struct alsa_audio_device *adev) {
-    if (adev->ar == NULL || !adev->capture_path_active) {
+    if (adev->ar == NULL || adev->capture_refs == 0) {
+        return;
+    }
+    /* Another stream is still capturing: keep the route programmed. */
+    if (--adev->capture_refs > 0) {
         return;
     }
     if (adev->voice_active && adev->current_path[0] != '\0') {
@@ -207,7 +216,6 @@ static void adev_reset_capture_path(struct alsa_audio_device *adev) {
     } else {
         audio_route_reset_and_update_path(adev->ar, PATH_HANDSET_MIC);
     }
-    adev->capture_path_active = false;
 }
 
 static bool is_aec_input(const struct alsa_stream_in* in) {
@@ -683,6 +691,8 @@ static ssize_t out_write(struct audio_stream_out *stream, const void* buffer,
         ret = start_output_stream(out);
         if (ret != 0) {
             pthread_mutex_unlock(&adev->lock);
+            ALOGE("%s: start_output_stream failed (%d), dropping %zu bytes",
+                  __func__, ret, bytes);
             goto exit;
         }
         out->standby = 0;
@@ -715,6 +725,12 @@ exit:
     if (ret != 0) {
         usleep((int64_t)bytes * 1000000 / audio_stream_out_frame_size(stream) /
                 out_get_sample_rate(&stream->common));
+        /* Propagate the failure instead of pretending the write succeeded.
+         * AudioFlinger then puts the stream back into standby and retries
+         * the open, so a failed route (e.g. the DSP could not start the
+         * output port) becomes a logged, recoverable error instead of
+         * silent playback. */
+        return ret;
     }
 
     return bytes;
