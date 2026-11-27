@@ -34,6 +34,12 @@ OLD=$(cat $P); echo -n $FWROOT > $P; log "firmware path=$FWROOT (old=$OLD) entri
 # PM8150L flash/torch LED (SPMI SID5 led-controller@d300) -> white:flash.
 insmod $M/led-class-flash.ko; log "insmod led-class-flash rc=$?"
 insmod $M/leds-qcom-flash.ko; log "insmod leds-qcom-flash rc=$?"
+# Hand the torch node to the camera provider (user cameraserver, group camera)
+# so its libcamera HAL can drive torch mode: the LED class attribute is
+# created 0644 root:root.  SELinux labels it sysfs_leds via genfs_contexts.
+LED=/sys/class/leds/white:flash/brightness
+[ -e "$LED" ] && { chown system:camera "$LED"; chmod 0660 "$LED"; \
+	log "torch $LED -> $(stat -c '%U:%G %a' "$LED")"; }
 # AW8624 haptics: loads aw8624_haptic.bin from the $FWROOT farm (set above).
 # vendor.qti.vibrator enumerates /dev/input only once, so restart it after.
 insmod $M/aw8624.ko; log "insmod aw8624 rc=$?"
