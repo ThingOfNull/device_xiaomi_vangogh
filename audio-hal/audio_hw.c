@@ -841,6 +841,8 @@ static int start_input_stream(struct alsa_stream_in *in)
             }
             if (--pcm_retry_count == 0) {
                 ALOGE("Failed to open pcm_in after %d tries", PCM_OPEN_RETRIES);
+                /* The stream stays in standby: release the route reference. */
+                adev_reset_capture_path(adev);
                 return -ENODEV;
             }
             usleep(PCM_OPEN_WAIT_TIME_MS * 1000);
@@ -955,8 +957,10 @@ static int do_input_standby(struct alsa_stream_in *in)
         in->pcm = NULL;
         adev->active_input = NULL;
         in->standby = true;
+        /* Drop this stream's capture route reference exactly once, on the
+         * active -> standby transition (pairs with start_input_stream()). */
+        adev_reset_capture_path(adev);
     }
-    adev_reset_capture_path(adev);
     return 0;
 }
 
