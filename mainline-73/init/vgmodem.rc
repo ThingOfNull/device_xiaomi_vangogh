@@ -39,6 +39,50 @@ on property:init.svc.vendor.qrtr-ns=running
 on firmware_mounts_complete
     start vgmodem
 
+# Treble: a vendor domain cannot set ctl.restart (system_internal_prop,
+# private/property.te neverallow), so vgmodem.sh sets a vendor.vg.act_* property
+# and init performs the restart/start here, in the init domain. Each trigger
+# resets its property to 0 so a later set of 1 fires again.
+on property:vendor.vg.act_fp=1
+    restart vendor.fingerprint-default
+    setprop vendor.vg.act_fp 0
+on property:vendor.vg.act_vibrator=1
+    restart vendor.qti.vibrator
+    setprop vendor.vg.act_vibrator 0
+on property:vendor.vg.act_nfc=1
+    restart vendor.nfc_hal_service
+    setprop vendor.vg.act_nfc 0
+on property:vendor.vg.act_camera=1
+    restart vendor.camera-provider-2-4
+    setprop vendor.vg.act_camera 0
+on property:vendor.vg.act_stop419=1
+    stop vendor.rmt_storage
+    stop vendor.tftp_server
+    stop vendor.pd_mapper
+    stop vendor.qrtr-ns
+    setprop vendor.vg.act_stop419 0
+on property:vendor.vg.act_audio=1
+    restart vendor.audio-hal
+    setprop vendor.vg.act_audio 0
+on property:vendor.vg.act_start_tqftpserv=1
+    start vg-tqftpserv
+    setprop vendor.vg.act_start_tqftpserv 0
+on property:vendor.vg.act_start_rmtfs=1
+    start vg-rmtfs
+    setprop vendor.vg.act_start_rmtfs 0
+on property:vendor.vg.act_netmgrd=1
+    restart vendor.netmgrd
+    setprop vendor.vg.act_netmgrd 0
+on property:vendor.vg.act_imsdda=1
+    restart vendor.imsdatadaemon
+    setprop vendor.vg.act_imsdda 0
+on property:vendor.vg.act_wificond=1
+    restart wificond
+    setprop vendor.vg.act_wificond 0
+on property:vendor.vg.act_wifihal=1
+    restart vendor.wifi_hal_legacy
+    setprop vendor.vg.act_wifihal 0
+
 # Fallback if the event above is not delivered; start of a running oneshot
 # service is a no-op, and vgmodem normally runs for tens of seconds.
 on boot

@@ -1,7 +1,9 @@
 #!/system/bin/sh
 # vangogh 7.3: modem + WiFi bring-up (replaces 4.19 rmt_storage/tftp_server/pd-mapper/qrtr-ns).
-# Log: /dev/vgmodem.log (tmpfs) and kmsg ("vgmodem:" lines).
-L=/dev/vgmodem.log
+# Log: /data/vendor/vgmodem.log and kmsg ("vgmodem:" lines).
+# /dev is tmpfs labeled device:s0; a vendor domain must not be granted write
+# there, so the log lives on /data/vendor (vendor_data_file).
+L=/data/vendor/vgmodem.log
 log() { echo "vgmodem: $*" > /dev/kmsg; echo "$(cut -d' ' -f1 /proc/uptime) $*" >> $L; }
 M=/vendor/lib/modules/7.3
 P=/sys/module/firmware_class/parameters/path
@@ -13,7 +15,7 @@ insmod $M/goodix_fp.ko; log "insmod goodix_fp rc=$?"
 # vendor init.fingerprint.rc does chmod/chown /dev/goodix_fp "on init", before the
 # module exists; apply the same ownership now (HAL runs as user system).
 chown system:system /dev/goodix_fp; chmod 0666 /dev/goodix_fp
-setprop ctl.restart vendor.fingerprint-default; log "goodix_fp perms set, fingerprint HAL restarted"
+setprop vendor.vg.act_fp 1; log "goodix_fp perms set, fingerprint HAL restart requested"
 # Firmware search path: the kernel only tries firmware_class.path plus
 # /lib/firmware (no firmware_mnt fallback).  Modem/ADSP firmware is on the
 # read-only /vendor/firmware_mnt/image, while the 7.3 IPA/ath10k/QCA-BT files
@@ -94,11 +96,11 @@ LED=/sys/class/leds/white:flash/brightness
 # AW8624 haptics: loads aw8624_haptic.bin from the $FWROOT farm (set above).
 # vendor.qti.vibrator enumerates /dev/input only once, so restart it after.
 insmod $M/aw8624.ko; log "insmod aw8624 rc=$?"
-setprop ctl.restart vendor.qti.vibrator
+setprop vendor.vg.act_vibrator 1
 # NXP SN1xx NFC (nq-nci) -> /dev/nq-nci for vendor.nfc_hal_service.
 insmod $M/nq-nci.ko; log "insmod nq-nci rc=$?"
 [ -e /dev/nq-nci ] && { chown nfc:nfc /dev/nq-nci; chmod 0660 /dev/nq-nci; }
-setprop ctl.restart vendor.nfc_hal_service
+setprop vendor.vg.act_nfc 1
 # IR blaster: QUPv3 SE11 SPI -> ir-spi -> /dev/lirc0 (AIDL IConsumerIr).
 insmod $M/rc-core.ko; insmod $M/spi-geni-qcom.ko; insmod $M/ir-spi.ko; log "insmod ir-spi rc=$?"
 # vendor.ir-default is disabled until the node exists (vg-ir.rc).  devtmpfs
@@ -167,10 +169,11 @@ log "dma_heap: $(ls /dev/dma_heap 2>/dev/null | tr '\n' ' ')"
 # re-enumerates with the sensors present.
 i=0
 while [ ! -e /dev/media0 ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 0.5; done
-setprop ctl.restart vendor.camera-provider-2-4
+setprop vendor.vg.act_camera 1
 log "camera: media0=$([ -e /dev/media0 ] && echo yes || echo no) subdevs=$(ls /dev/v4l-subdev* 2>/dev/null | wc -l), provider restarted"
-# make sure the 4.19 daemons are gone before taking QRTR ports
-for s in vendor.rmt_storage vendor.tftp_server vendor.pd_mapper vendor.qrtr-ns; do setprop ctl.stop $s; done
+# make sure the 4.19 daemons are gone before taking QRTR ports (vgmodem.rc
+# trigger stops all four in the init domain).
+setprop vendor.vg.act_stop419 1
 sleep 1
 log "4.19 daemons: $(for s in rmt_storage tftp_server pd_mapper qrtr-ns; do echo -n "$s=$(getprop init.svc.vendor.$s) "; done)"
 # Voice call DAIs (q6voice, ADR-027): the sound card DT links VoiceMMode1 to
@@ -184,7 +187,7 @@ done
 i=0
 while [ ! -e /proc/asound/card0/id ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 0.5; done
 if [ -e /proc/asound/card0/id ]; then
-    setprop ctl.restart vendor.audio-hal; log "card0 $(cat /proc/asound/card0/id) up, restart vendor.audio-hal"
+    setprop vendor.vg.act_audio 1; log "card0 $(cat /proc/asound/card0/id) up, audio-hal restart requested"
 else
     log "card0 missing after 10s"
 fi
@@ -205,8 +208,8 @@ insmod $M/rmnet.ko; log "insmod rmnet rc=$?"
 mkdir -p /data/vendor/tmp/tqftpserv
 # Run as init services (vgmodem.rc): init kills the whole process group of a
 # oneshot service when it exits, so daemons forked from here die with it.
-setprop ctl.start vg-tqftpserv; log "start vg-tqftpserv"
-setprop ctl.start vg-rmtfs; log "start vg-rmtfs"
+setprop vendor.vg.act_start_tqftpserv 1; log "start vg-tqftpserv requested"
+setprop vendor.vg.act_start_rmtfs 1; log "start vg-rmtfs requested"
 i=0
 while ! grep -q "running" $MSS/state 2>/dev/null; do
     i=$((i+1)); [ $i -gt 60 ] && { log "modem not running after 30s: $(cat $MSS/state)"; break; }
@@ -233,10 +236,10 @@ if [ -e /sys/class/net/rmnet_ipa0 ]; then
     ip link set rmnet_ipa0 up; log "rmnet_ipa0 up rc=$?"
     NMSOCK=/dev/socket/netmgr/netmgr_connect_socket
     rm -f $NMSOCK
-    setprop ctl.restart vendor.netmgrd
+    setprop vendor.vg.act_netmgrd 1
     i=0
     while [ ! -S $NMSOCK ] && [ $i -lt 60 ]; do i=$((i+1)); sleep 0.5; done
-    setprop ctl.restart vendor.imsdatadaemon
+    setprop vendor.vg.act_imsdda 1
     log "rmnet_ipa0 up, netmgrd socket after ${i}x0.5s, restarted imsdatadaemon"
 else
     log "rmnet_ipa0 missing 20s after modem start"
@@ -262,10 +265,10 @@ done
 # modem up), so its nl80211 family lookup is stale and every createClientInterface
 # times out after 8 s (2 x 4 s netlink waits) -> "Failed to setup iface in wificond".
 # Restart it now that nl80211 exists (verified 2026-11-24 wf4: enable/scan/connect OK).
-setprop ctl.restart wificond; log "restart wificond"
+setprop vendor.vg.act_wificond 1; log "wificond restart requested"
 # servicemanager may already have lazily started the HAL (ctl.interface_start) before
 # wlan0 existed; restart it so it re-probes the now-present driver.
-setprop ctl.restart vendor.wifi_hal_legacy; log "restart vendor.wifi_hal_legacy"
+setprop vendor.vg.act_wifihal 1; log "wifi_hal restart requested"
 # If system_server's boot-time enable already failed (WifiSelfRecovery disables WiFi
 # until the next toggle), re-apply the user's saved setting once the stack is ready.
 if [ "$(settings get global wifi_on 2>/dev/null)" = "1" ]; then
