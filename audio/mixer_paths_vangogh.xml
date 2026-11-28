@@ -137,10 +137,10 @@
          (mirrors the us-*-dai-link codec entries).  These paths are
          applied on demand only; none is part of a default route. -->
     <path name="ultrasound-input">
-        <!-- Front end: MultiMedia3 is the only FE still idle next to
-             MultiMedia1 (playback) and MultiMedia2 (mic).  The flag is
-             inert unless the sensor opens MultiMedia3 at 96 kHz. -->
-        <ctl name="MultiMedia3 Mixer TX_CODEC_DMA_TX_4" value="1" />
+        <!-- Capture front end: MultiMedia2, because q6asm-dai keeps one ASM
+             session per frontend and MultiMedia3 is already opened for
+             playback.  The flag is inert unless the HAL opens it at 96 kHz. -->
+        <ctl name="MultiMedia2 Mixer TX_CODEC_DMA_TX_4" value="1" />
         <!-- ADC3 defaults to NO_HDR34 -> ADC3 MUX -> AMIC4/AMIC6, neither of
              which has a MIC BIAS on vangogh (only AMIC1/2/5 do).  HDR34
              routes ADC3 from AMIC5 (MIC BIAS3), as the vendor path does
@@ -159,11 +159,16 @@
          it as a 0..255 control, so the old value 784 would be rejected by
          ALSA and abort the whole path.  The engine's default mode applies. -->
     <path name="ultrasound-proximity">
-        <!-- Starts AFE pseudo-port 0x8001, the engine's data port in the DSP
-             (elliptic_mixer.c rx_port_set -> elliptic_open_port); the vendor
-             "ultrasound-on" path sets it. -->
-        <ctl name="Ultrasound Rx Port" value="On" />
         <ctl name="Ultrasound Enable" value="On" />
+    </path>
+
+    <!-- Starts AFE pseudo-port 0x8001, the engine's data port in the DSP
+         (elliptic_mixer.c rx_port_set -> elliptic_open_port).  It is a
+         separate path, like the vendor "ultrasound-on", and the HAL applies
+         it only after both frontends are prepared: starting the pseudo port
+         before the DPCM backends exist wedges the AFE service. -->
+    <path name="ultrasound-on">
+        <ctl name="Ultrasound Rx Port" value="On" />
     </path>
 
     <!-- Earpiece as the ultrasound speaker: MultiMedia3 -> RX_CODEC_DMA_RX_1

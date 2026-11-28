@@ -92,6 +92,7 @@ static void adev_ultrasound_resume(struct alsa_audio_device *adev);
 #define PATH_ULTRASOUND_INPUT "ultrasound-input"
 #define PATH_ULTRASOUND_PROXIMITY "ultrasound-proximity"
 #define PATH_ULTRASOUND_OUTPUT "ultrasound-proximity-output"
+#define PATH_ULTRASOUND_ON "ultrasound-on"
 
 /* Modem voice session IDs handed to the HAL through setParameters().
  * Subscription 1 runs in the VoiceMMode1 session (MVM "11C05000") and
@@ -507,7 +508,9 @@ static int adev_ultrasound_enable(struct alsa_audio_device *adev) {
         .avail_min = ULTRASOUND_PERIOD_SIZE,
     };
     int device;
+    int device_in;
     size_t i;
+    bool on_applied = false;
 
     if (adev->ultrasound_enabled) {
         return 0;
@@ -539,11 +542,20 @@ static int adev_ultrasound_enable(struct alsa_audio_device *adev) {
         return -EBUSY;
     }
 
-    /* MultiMedia3 is the only frontend still idle next to MultiMedia1
-     * (playback) and MultiMedia2 (microphone). */
+    /* Playback runs on MultiMedia3.  Capture cannot share it: q6asm-dai
+     * keeps one ASM session per frontend, so a second open reuses the
+     * session already opened for write ("Audio Client already active") and
+     * the DSP rejects the capture direction with ENOTREADY, failing prepare.
+     * MultiMedia2 is the only other capture frontend and it is free because
+     * the microphone streams above are refused while the engine runs. */
     device = find_voice_pcm_device(adev->card, "MultiMedia3");
     if (device < 0) {
         ALOGE("%s: MultiMedia3 frontend not found on card %d", __func__, adev->card);
+        return -ENODEV;
+    }
+    device_in = find_voice_pcm_device(adev->card, "MultiMedia2");
+    if (device_in < 0) {
+        ALOGE("%s: MultiMedia2 frontend not found on card %d", __func__, adev->card);
         return -ENODEV;
     }
 
@@ -562,7 +574,7 @@ static int adev_ultrasound_enable(struct alsa_audio_device *adev) {
                                        : "pcm_open failed");
         goto error;
     }
-    adev->ultrasound_pcm_in = pcm_open(adev->card, device, PCM_IN, &config);
+    adev->ultrasound_pcm_in = pcm_open(adev->card, device_in, PCM_IN, &config);
     if (adev->ultrasound_pcm_in == NULL || !pcm_is_ready(adev->ultrasound_pcm_in)) {
         ALOGE("%s: cannot open ultrasound capture: %s", __func__,
               adev->ultrasound_pcm_in ? pcm_get_error(adev->ultrasound_pcm_in)
@@ -582,11 +594,28 @@ static int adev_ultrasound_enable(struct alsa_audio_device *adev) {
         goto error;
     }
 
+    /* "Ultrasound Rx Port"=On starts AFE pseudo-port 0x8001, which makes
+     * the DSP own the codec-DMA ports; the vendor only sets it through the
+     * separate "ultrasound-on" path (mixer_paths_mtp.xml), never together
+     * with "Ultrasound Enable".  Starting it before the frontends are
+     * prepared leaves it running under a torn-down DPCM path, and the AFE
+     * then stops answering every later command (0x12). */
+    if (audio_route_apply_path(adev->ar, PATH_ULTRASOUND_ON) != 0) {
+        ALOGE("%s: failed to apply path \"%s\"", __func__, PATH_ULTRASOUND_ON);
+        goto error;
+    }
+    audio_route_update_mixer(adev->ar);
+    on_applied = true;
+
     adev->ultrasound_enabled = true;
-    ALOGI("%s: engine started (pcm device %d)", __func__, device);
+    ALOGI("%s: engine started (pcm device %d/%d)", __func__, device, device_in);
     return 0;
 
 error:
+    if (on_applied) {
+        audio_route_reset_path(adev->ar, PATH_ULTRASOUND_ON);
+        audio_route_update_mixer(adev->ar);
+    }
     if (adev->ultrasound_pcm_in != NULL) {
         pcm_close(adev->ultrasound_pcm_in);
         adev->ultrasound_pcm_in = NULL;
@@ -614,9 +643,11 @@ static void adev_ultrasound_disable(struct alsa_audio_device *adev) {
         adev->ultrasound_pcm_out == NULL) {
         return;
     }
-    /* "Ultrasound Enable"=0 makes the DSP engine ramp down first, then the
-     * data path is closed. */
+    /* Stop the pseudo port first ("ultrasound-on"), then let
+     * "Ultrasound Enable"=0 ramp the engine down, then close the PCMs. */
     if (adev->ar != NULL) {
+        audio_route_reset_path(adev->ar, PATH_ULTRASOUND_ON);
+        audio_route_update_mixer(adev->ar);
         for (i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
             audio_route_reset_path(adev->ar, paths[i]);
         }
