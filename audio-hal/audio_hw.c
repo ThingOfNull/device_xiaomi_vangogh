@@ -492,6 +492,23 @@ static void stop_voice_session(struct alsa_audio_device *adev) {
 #define ULTRASOUND_CMD_SET_PARAMETERS 0x12
 #define ULTRASOUND_CMD_UPDATE_ROUTES 0x13
 
+/* In the 4.19 vendor kernel both ultrasound backends are hostless
+ * (SND_SOC_DAI_LINK_NO_HOST, kona.c "CDC_DMA Hostless_ULTRA" and
+ * "TX3_CDC_DMA Hostless_ULTRA"): soc_new_pcm() sets hw_no_buffer, and
+ * snd_pcm_pre_start() skips the "playback buffer has data" check, so the
+ * vendor HAL could pcm_start() an empty playback stream.  Mainline 7.3 has
+ * no no_host_mode, so snd_pcm_pre_start() returns -EPIPE on an empty
+ * playback stream (ellfix4 on device).  Queue one period of silence before
+ * starting, and keep both directions out of XRUN by using a stop threshold
+ * no fill level can reach.  The DSP owns these streams; the host only uses
+ * them to trigger the DPCM backends, and never reads or writes them again.
+ * A start threshold above one period stops pcm_write() from auto-starting
+ * the stream, so the explicit pcm_start() below is what runs the trigger. */
+#define ULTRASOUND_START_THRESHOLD 0x7fffffffu /* above one period; no auto-start */
+#define ULTRASOUND_STOP_THRESHOLD 0xffffffffu  /* below boundary; never XRUN */
+
+static const int16_t ultrasound_silence[ULTRASOUND_PERIOD_SIZE];
+
 /* must be called with adev->lock held */
 static int adev_ultrasound_enable(struct alsa_audio_device *adev) {
     static const char *const paths[] = {
@@ -503,8 +520,8 @@ static int adev_ultrasound_enable(struct alsa_audio_device *adev) {
         .period_size = ULTRASOUND_PERIOD_SIZE,
         .period_count = ULTRASOUND_PERIOD_COUNT,
         .format = PCM_FORMAT_S16_LE,
-        .start_threshold = 0,
-        .stop_threshold = 0,
+        .start_threshold = ULTRASOUND_START_THRESHOLD,
+        .stop_threshold = ULTRASOUND_STOP_THRESHOLD,
         .silence_threshold = 0,
         .avail_min = ULTRASOUND_PERIOD_SIZE,
     };
@@ -602,11 +619,26 @@ static int adev_ultrasound_enable(struct alsa_audio_device *adev) {
      * engine, which is what ellfix3 showed on device.  Playback (TX) first,
      * then capture (RX), as the vendor does.  The pseudo port is still
      * started last, unlike the vendor: it works on our kernel and keeps it
-     * out of a torn-down DPCM path. */
-    if (pcm_start(adev->ultrasound_pcm_out) != 0 ||
-        pcm_start(adev->ultrasound_pcm_in) != 0) {
-        ALOGE("%s: cannot start the ultrasound PCMs (out: %s, in: %s)", __func__,
-              pcm_get_error(adev->ultrasound_pcm_out),
+     * out of a torn-down DPCM path.
+     *
+     * Playback needs data before pcm_start() on 7.3 (see the threshold
+     * comment above): queue one period of silence, which cannot auto-start
+     * because the start threshold is higher.  Capture has no such check.
+     * Start and report the directions separately so a failure names the
+     * direction that actually failed. */
+    if (pcm_write(adev->ultrasound_pcm_out, ultrasound_silence,
+                  sizeof(ultrasound_silence)) != 0) {
+        ALOGE("%s: cannot queue silence on the ultrasound playback PCM: %s",
+              __func__, pcm_get_error(adev->ultrasound_pcm_out));
+        goto error;
+    }
+    if (pcm_start(adev->ultrasound_pcm_out) != 0) {
+        ALOGE("%s: cannot start the ultrasound playback PCM: %s", __func__,
+              pcm_get_error(adev->ultrasound_pcm_out));
+        goto error;
+    }
+    if (pcm_start(adev->ultrasound_pcm_in) != 0) {
+        ALOGE("%s: cannot start the ultrasound capture PCM: %s", __func__,
               pcm_get_error(adev->ultrasound_pcm_in));
         goto error;
     }
