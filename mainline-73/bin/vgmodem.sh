@@ -147,14 +147,14 @@ fi
 # exists at boot and libcamera (behind vendor.camera-provider-2-4) enumerates
 # zero cameras.  Dependency order: media core -> vb2 -> v4l2 helper modules ->
 # CCI/clock/regulators -> sensors -> camss (its async notifier completes once
-# both enabled sensors have bound and then creates the sensor<->CSIPHY links
-# and the /dev/v4l-subdev* nodes).  ov48b2q is disabled in the DT (never ACKs)
-# and is deliberately not loaded.
+# all enabled sensors have bound and then creates the sensor<->CSIPHY links
+# and the /dev/v4l-subdev* nodes).  ov48b2q is enabled in the DT, so it must be
+# loaded before camss, whose async notifier waits for it to bind.
 for m in system_heap cma_heap \
          mc videodev videobuf2-common videobuf2-memops videobuf2-v4l2 \
          videobuf2-dma-sg v4l2-async v4l2-fwnode v4l2-cci i2c-qcom-cci \
          camcc-sm7250 qcom-pm8008 qcom-pm8008-regulator ov8856 ov16a1q \
-         qcom-camss; do
+         ov48b2q qcom-camss; do
     insmod $M/$m.ko; log "insmod $m rc=$?"
 done
 # libcamera allocates internal buffers from a dma-heap (DmaBufAllocator opens
@@ -165,11 +165,15 @@ done
 for h in /dev/dma_heap/*; do chown system:camera "$h"; chmod 0660 "$h"; done
 log "dma_heap: $(ls /dev/dma_heap 2>/dev/null | tr '\n' ' ')"
 # The provider is started by camera-libcamera.rc "on boot" as well, which can
-# race module loading; restart it once the media device exists so the HAL
-# re-enumerates with the sensors present.
+# race module loading; restart it once the sensor nodes exist so the HAL
+# re-enumerates with them.  camss creates /dev/v4l-subdev* only when its async
+# notifier completes (after the 20 s fallback if a sensor failed to probe), so
+# wait for the first node instead of /dev/media0, and restart the provider a
+# second time if the 30 s cap expires without one.
 i=0
-while [ ! -e /dev/media0 ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 0.5; done
+while [ ! -e /dev/v4l-subdev0 ] && [ $i -lt 60 ]; do i=$((i+1)); sleep 0.5; done
 setprop vendor.vg.act_camera 1
+[ -e /dev/v4l-subdev0 ] || setprop vendor.vg.act_camera_retry 1
 log "camera: media0=$([ -e /dev/media0 ] && echo yes || echo no) subdevs=$(ls /dev/v4l-subdev* 2>/dev/null | wc -l), provider restarted"
 # make sure the 4.19 daemons are gone before taking QRTR ports (vgmodem.rc
 # trigger stops all four in the init domain).
