@@ -55,6 +55,12 @@ on property:vendor.vg.act_nfc=1
 on property:vendor.vg.act_camera=1
     restart vendor.camera-provider-2-4
     setprop vendor.vg.act_camera 0
+# Retry path: vgmodem.sh restarts the provider a second time when no
+# /dev/v4l-subdev* node appeared within the 30 s cap. A separate property keeps
+# the second request from coalescing with the first (init resets each to 0).
+on property:vendor.vg.act_camera_retry=1
+    restart vendor.camera-provider-2-4
+    setprop vendor.vg.act_camera_retry 0
 on property:vendor.vg.act_stop419=1
     stop vendor.rmt_storage
     stop vendor.tftp_server
@@ -70,6 +76,19 @@ on property:vendor.vg.act_start_tqftpserv=1
 on property:vendor.vg.act_start_rmtfs=1
     start vg-rmtfs
     setprop vendor.vg.act_start_rmtfs 0
+# Sensors: the first start must happen after the ADSP sensor PD exists, so
+# vgmodem.sh requests it here instead of issuing `start` from the vendor domain
+# (which would set ctl.start). Dependency order is kept by the script's sleep
+# between the qti and HAL requests; these are start-only, never stop.
+on property:vendor.vg.act_start_sensors=1
+    start vendor.sensors
+    setprop vendor.vg.act_start_sensors 0
+on property:vendor.vg.act_start_sensors_qti=1
+    start vendor.sensors.qti
+    setprop vendor.vg.act_start_sensors_qti 0
+on property:vendor.vg.act_start_sensors_hal=1
+    start vendor.sensors-hal-1-0
+    setprop vendor.vg.act_start_sensors_hal 0
 on property:vendor.vg.act_netmgrd=1
     restart vendor.netmgrd
     setprop vendor.vg.act_netmgrd 0

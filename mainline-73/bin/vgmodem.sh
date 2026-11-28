@@ -64,13 +64,16 @@ if [ -n "$ADSP" ] && [ "$(cat $ADSP/state)" = offline ]; then
         # "on boot: start vendor.sensors" (it ignores the disabled flag:
         # init/service.cpp Service::Start() clears SVC_DISABLED); the
         # sm7250-common sensors-firststart branch removes that line so this
-        # block is the only first start of sscrpcd.
+        # block is the only first start of sscrpcd.  A vendor domain must not
+        # set ctl.start (Treble style), so each start is requested through a
+        # vendor.vg.act_start_* property and performed by an init-domain
+        # on-property trigger in vgmodem.rc.
         if [ "$(getprop init.svc.vendor.sensors)" = running ]; then
             log "sensor vendor.sensors already running, left as-is"
         else
-            start vendor.sensors
+            setprop vendor.vg.act_start_sensors 1
         fi
-        start vendor.sensors.qti
+        setprop vendor.vg.act_start_sensors_qti 1
         # The HAL must not enumerate before sscrpcd has read its registry.  In
         # 4.19 the HAL started 0.8 s after the ADSP and still waited ~1 s for
         # the sensor PD (registry RPC 1.65 s after createstaticpd); give the
@@ -79,7 +82,7 @@ if [ -n "$ADSP" ] && [ "$(cat $ADSP/state)" = offline ]; then
         if [ "$(getprop init.svc.vendor.sensors-hal-1-0)" = running ]; then
             log "sensor vendor.sensors-hal-1-0 already running (lazy interface_start), left as-is"
         else
-            start vendor.sensors-hal-1-0
+            setprop vendor.vg.act_start_sensors_hal 1
         fi
         log "sensor services started after ADSP up: sensors=$(getprop init.svc.vendor.sensors) qti=$(getprop init.svc.vendor.sensors.qti) hal=$(getprop init.svc.vendor.sensors-hal-1-0)"
     fi
