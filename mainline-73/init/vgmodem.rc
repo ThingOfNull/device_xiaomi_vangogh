@@ -32,5 +32,14 @@ on property:init.svc.vendor.pd_mapper=running
 on property:init.svc.vendor.qrtr-ns=running
     stop vendor.qrtr-ns
 
+# Start the bring-up at firmware_mounts_complete (~12.8 s) instead of boot
+# (~14.4 s): the ADSP has to be up before system_server's SensorService asks
+# for ISensors (measured 1.6-4.2 s before the ADSP up in every SG/SGD boot),
+# and the sensor services are started only after the ADSP is running.
+on firmware_mounts_complete
+    start vgmodem
+
+# Fallback if the event above is not delivered; start of a running oneshot
+# service is a no-op, and vgmodem normally runs for tens of seconds.
 on boot
     start vgmodem

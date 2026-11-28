@@ -58,13 +58,13 @@ if [ -n "$ADSP" ] && [ "$(cat $ADSP/state)" = offline ]; then
         # Start only, never stop: killing the HAL aborts system_server's
         # SensorService (DEAD_OBJECT, 2026-11-28), and an instance created
         # before the ADSP sensor PD exists enumerates only 3 of 37 sensors and
-        # never retries.  sscrpcd is usually already running here: the vendor
-        # init.target.rc "on boot" does an explicit start vendor.sensors, and
-        # an explicit start ignores the disabled flag (init/service.cpp
-        # Service::Start() clears SVC_DISABLED).  That is fine and 4.19-like:
-        # sscrpcd started 3.8 s before the ADSP there and was never restarted.
+        # never retries.  The 4.19 vendor init.target.rc has an explicit
+        # "on boot: start vendor.sensors" (it ignores the disabled flag:
+        # init/service.cpp Service::Start() clears SVC_DISABLED); the
+        # sm7250-common sensors-firststart branch removes that line so this
+        # block is the only first start of sscrpcd.
         if [ "$(getprop init.svc.vendor.sensors)" = running ]; then
-            log "sensor vendor.sensors already running (init.target.rc), left as-is"
+            log "sensor vendor.sensors already running, left as-is"
         else
             start vendor.sensors
         fi
