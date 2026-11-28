@@ -48,24 +48,37 @@ fi
 # firmware path is usable, instead of at the end of the BT/camera preamble: the
 # sensor services are disabled at boot (zz-sensors-firststart.rc) and their one
 # and only start must happen after the ADSP sensor PD exists.  The framework
-# probes android.hardware.sensors@1.0 at ~19 s, so the ADSP has to be up before
-# that; at the old ~22 s position the probe would reach the HAL first.
+# and hwservicemanager start the HAL lazily on the first ISensors client (a
+# probe at 27.2 s was observed in the 11-28 11:56 boot), so the ADSP has to be
+# up before that; at the old ~22 s position the probe could reach the HAL first.
 if [ -n "$ADSP" ] && [ "$(cat $ADSP/state)" = offline ]; then
     echo start > $ADSP/state 2>/dev/null; log "adsp start rc=$? state=$(cat $ADSP/state)"
     if [ "$(cat $ADSP/state)" = running ]; then
-        # First-ever start of the three sensor services, in dependency order.
+        # First-ever start of the sensor services, in dependency order.
         # Start only, never stop: killing the HAL aborts system_server's
         # SensorService (DEAD_OBJECT, 2026-11-28), and an instance created
         # before the ADSP sensor PD exists enumerates only 3 of 37 sensors and
-        # never retries.  A service already running here was lazily started by
-        # hwservicemanager (HAL interface); leave it alone.
-        for s in vendor.sensors vendor.sensors.qti vendor.sensors-hal-1-0; do
-            if [ "$(getprop init.svc.$s)" = running ]; then
-                log "sensor $s already running (lazy interface_start), left as-is"
-            else
-                start $s
-            fi
-        done
+        # never retries.  sscrpcd is usually already running here: the vendor
+        # init.target.rc "on boot" does an explicit start vendor.sensors, and
+        # an explicit start ignores the disabled flag (init/service.cpp
+        # Service::Start() clears SVC_DISABLED).  That is fine and 4.19-like:
+        # sscrpcd started 3.8 s before the ADSP there and was never restarted.
+        if [ "$(getprop init.svc.vendor.sensors)" = running ]; then
+            log "sensor vendor.sensors already running (init.target.rc), left as-is"
+        else
+            start vendor.sensors
+        fi
+        start vendor.sensors.qti
+        # The HAL must not enumerate before sscrpcd has read its registry.  In
+        # 4.19 the HAL started 0.8 s after the ADSP and still waited ~1 s for
+        # the sensor PD (registry RPC 1.65 s after createstaticpd); give the
+        # DSP side the same head start instead of starting it at ADSP+0 ms.
+        sleep 2
+        if [ "$(getprop init.svc.vendor.sensors-hal-1-0)" = running ]; then
+            log "sensor vendor.sensors-hal-1-0 already running (lazy interface_start), left as-is"
+        else
+            start vendor.sensors-hal-1-0
+        fi
         log "sensor services started after ADSP up: sensors=$(getprop init.svc.vendor.sensors) qti=$(getprop init.svc.vendor.sensors.qti) hal=$(getprop init.svc.vendor.sensors-hal-1-0)"
     fi
 fi

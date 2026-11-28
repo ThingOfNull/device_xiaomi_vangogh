@@ -4,8 +4,13 @@
 # 被 SIGKILL，DSP 侧 sensorspd 半初始化、不读 sns_reg_config，最终 ADSP
 # SNS_REG_INIT 断言复位（/mnt/i/Android/debug/2026-11-28-reset/）。
 #
-# 方案：三个服务开机一律不启（disabled），由 vgmodem.sh 在 ADSP state=running
-# 之后首次 start，只 start 不 stop —— 系统中永远不会出现"旧实例"。
+# 方案：三个服务在 rc 里标 disabled，使 class 启动（early_hal/core/hal）不再
+# 自启；由 vgmodem.sh 在 ADSP state=running 之后首次 start，只 start 不 stop。
+# 注意：disabled 只挡 class_start / StartIfNotDisabled；vendor blob 的
+# init.target.rc:104 "on boot: start vendor.sensors" 是显式 start，仍会拉起
+# sscrpcd（init/service.cpp Service::Start() 清 SVC_DISABLED，do_start 直接
+# 调 Start()）。7.3 实测它在 14.38 s 启动、只比 ADSP 早约 1-2 s，与 4.19
+# 早 3.8 s 同类且不再重启，可接受。
 # 4.19 基线里这三个服务从未被 stop/restart；杀死 HAL 会让 system_server 的
 # SensorService 以 DEAD_OBJECT abort（SGC1，2026-11-28）。
 #
