@@ -200,11 +200,20 @@ else
 fi
 # Elliptic ultrasound proximity: registers its mixer controls on the sound
 # card, which only appears once the ADSP is running, so wait for it.
-i=0; while [ ! -e /proc/asound/card0 ] && [ $i -lt 30 ]; do i=$((i+1)); sleep 1; done
-insmod $M/snd-soc-qcom-elliptic.ko card_index=0; log "insmod elliptic rc=$? (waited ${i}s for card0)"
-for n in /dev/elliptic0 /dev/elliptic1 /dev/elliptic_us_io /dev/elliptic_us_ctrl_io; do
-	[ -e $n ] && { chown system:system $n; chmod 0660 $n; }
-done
+# Off by default (ADR-179): the first open of the engine drives AFE port 0xb032
+# (RX_CODEC_DMA_RX_1) and the DSP answers EBADPARAM (0x2); the following port
+# commands time out (-110) and the AFE service then rejects every command with
+# 0x12 (ADSP_ENEEDMORE) for the rest of the boot, so speaker and earpiece are
+# silent until a reboot.  Load only when explicitly enabled.
+if [ "$(getprop persist.vendor.vg.elliptic)" = "1" ]; then
+    i=0; while [ ! -e /proc/asound/card0 ] && [ $i -lt 30 ]; do i=$((i+1)); sleep 1; done
+    insmod $M/snd-soc-qcom-elliptic.ko card_index=0; log "insmod elliptic rc=$? (waited ${i}s for card0)"
+    for n in /dev/elliptic0 /dev/elliptic1 /dev/elliptic_us_io /dev/elliptic_us_ctrl_io; do
+        [ -e $n ] && { chown system:system $n; chmod 0660 $n; }
+    done
+else
+    log "elliptic: disabled (persist.vendor.vg.elliptic=$(getprop persist.vendor.vg.elliptic)), ultrasound proximity unavailable"
+fi
 insmod $M/ipa.ko; log "insmod ipa rc=$?"
 # IMS/VoLTE (ADR-045): netmgrd builds the rmnet_data* mux devices on top of
 # rmnet_ipa0 through the upstream rmnet driver (RTM_NEWLINK kind "rmnet").

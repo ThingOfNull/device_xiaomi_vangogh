@@ -2105,6 +2105,28 @@ static int adev_close(hw_device_t *device)
     return 0;
 }
 
+/* Elliptic ultrasound is opt-in (ADR-179): its first open breaks the ADSP AFE
+ * service for the rest of the boot (port 0xb032 set_param -> EBADPARAM, then
+ * every AFE command -> 0x12), which silences playback and calls.  Serve the
+ * sensor HAL socket only when the property enables it and the driver is
+ * actually loaded; otherwise the sensor HAL simply finds no server. */
+static bool ultrasound_available(void) {
+    char value[PROPERTY_VALUE_MAX];
+
+    property_get("persist.vendor.vg.elliptic", value, "0");
+    if (strcmp(value, "1") != 0) {
+        ALOGI("%s: elliptic ultrasound off (persist.vendor.vg.elliptic=%s)", __func__,
+              value);
+        return false;
+    }
+    if (access("/dev/elliptic0", F_OK) != 0) {
+        ALOGW("%s: elliptic ultrasound enabled but /dev/elliptic0 is missing, "
+              "not serving the sensor HAL", __func__);
+        return false;
+    }
+    return true;
+}
+
 static int adev_open(const hw_module_t* module, const char* name,
         hw_device_t** device)
 {
@@ -2174,7 +2196,9 @@ static int adev_open(const hw_module_t* module, const char* name,
 
     /* The Elliptic sensor HAL connects to this socket.  A failure here only
      * disables the ultrasound proximity sensor; the HAL stays usable. */
-    adev_ultrasound_server_start(adev);
+    if (ultrasound_available()) {
+        adev_ultrasound_server_start(adev);
+    }
 
     return 0;
 
