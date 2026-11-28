@@ -150,6 +150,12 @@ PRODUCT_COPY_FILES += \
     $(VANGOGH_73_DIR)/init/android.hardware.wifi-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/android.hardware.wifi-service.rc \
     $(VANGOGH_73_DIR)/init/android.hardware.bluetooth@1.0-service-qti.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/android.hardware.bluetooth@1.0-service-qti.rc
 
+# [sensors-firststart 2026-11-28] sscrpcd / sensors.qti / sensors HAL 开机不自启，
+# 由 vgmodem.sh 在 ADSP state=running 后首次 start（只 start，不 stop），
+# 避免旧实例被重启时打断 DSP 侧 sensorspd 的半初始化（SNS_REG_INIT 断言复位）。
+PRODUCT_COPY_FILES += \
+    $(VANGOGH_73_DIR)/init/zz-sensors-firststart.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/zz-sensors-firststart.rc
+
 # 4.19 vendor 服务在 7.3 上无法工作（缺库/缺 4.19 专有内核接口），rc 置 disabled
 # 以停止崩溃重启循环。对应 blob 行已在 sm7250-common/proprietary-files.txt 加 '-'
 # 前缀，并从 vendor/xiaomi/sm7250-common/sm7250-common-vendor.mk 删除复制行。

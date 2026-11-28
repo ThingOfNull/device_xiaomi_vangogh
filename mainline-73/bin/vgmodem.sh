@@ -31,6 +31,44 @@ rm -f $FWROOT/* 2>/dev/null
 ln -s /vendor/firmware_mnt/image/* $FWROOT/ 2>/dev/null
 ln -s /vendor/firmware/* $FWROOT/ 2>/dev/null
 OLD=$(cat $P); echo -n $FWROOT > $P; log "firmware path=$FWROOT (old=$OLD) entries=$(ls $FWROOT | wc -l)"
+# remoteproc numbering depends on which DSPs are enabled in DT (adsp may take
+# remoteproc0); always look them up by name.
+rp() { for r in /sys/class/remoteproc/remoteproc*; do [ "$(cat $r/name 2>/dev/null)" = "$1" ] && { echo $r; return; }; done; }
+MSS=$(rp modem); ADSP=$(rp adsp)
+log "remoteproc: modem=$MSS adsp=$ADSP"
+[ -n "$MSS" ] && echo disabled > $MSS/coredump 2>/dev/null
+# Legacy (4.19 ABI) fastrpc for the vendor libadsprpc/sscrpcd: /dev/adsprpc-smd.
+# Only on kernels built with CONFIG_QCOM_FASTRPC=n (no /dev/fastrpc-adsp driver);
+# must be loaded before ADSP boots so it binds the fastrpcglink-apps-dsp channel.
+if [ ! -d /sys/bus/rpmsg/drivers/qcom,fastrpc ]; then
+    insmod $M/adsprpc_legacy.ko adsp_remoteheap_vmid=22,37; log "insmod adsprpc_legacy (vmid=22,37) rc=$?"
+fi
+# ADSP firmware lives in /vendor/firmware_mnt/image, which is not mounted yet when
+# the kernel tries to auto-boot it (~1 s, -ENOENT).  Start it here, as soon as the
+# firmware path is usable, instead of at the end of the BT/camera preamble: the
+# sensor services are disabled at boot (zz-sensors-firststart.rc) and their one
+# and only start must happen after the ADSP sensor PD exists.  The framework
+# probes android.hardware.sensors@1.0 at ~19 s, so the ADSP has to be up before
+# that; at the old ~22 s position the probe would reach the HAL first.
+if [ -n "$ADSP" ] && [ "$(cat $ADSP/state)" = offline ]; then
+    echo start > $ADSP/state 2>/dev/null; log "adsp start rc=$? state=$(cat $ADSP/state)"
+    if [ "$(cat $ADSP/state)" = running ]; then
+        # First-ever start of the three sensor services, in dependency order.
+        # Start only, never stop: killing the HAL aborts system_server's
+        # SensorService (DEAD_OBJECT, 2026-11-28), and an instance created
+        # before the ADSP sensor PD exists enumerates only 3 of 37 sensors and
+        # never retries.  A service already running here was lazily started by
+        # hwservicemanager (HAL interface); leave it alone.
+        for s in vendor.sensors vendor.sensors.qti vendor.sensors-hal-1-0; do
+            if [ "$(getprop init.svc.$s)" = running ]; then
+                log "sensor $s already running (lazy interface_start), left as-is"
+            else
+                start $s
+            fi
+        done
+        log "sensor services started after ADSP up: sensors=$(getprop init.svc.vendor.sensors) qti=$(getprop init.svc.vendor.sensors.qti) hal=$(getprop init.svc.vendor.sensors-hal-1-0)"
+    fi
+fi
 # PM8150L flash/torch LED (SPMI SID5 led-controller@d300) -> white:flash.
 insmod $M/led-class-flash.ko; log "insmod led-class-flash rc=$?"
 insmod $M/leds-qcom-flash.ko; log "insmod leds-qcom-flash rc=$?"
@@ -122,31 +160,6 @@ log "camera: media0=$([ -e /dev/media0 ] && echo yes || echo no) subdevs=$(ls /d
 for s in vendor.rmt_storage vendor.tftp_server vendor.pd_mapper vendor.qrtr-ns; do setprop ctl.stop $s; done
 sleep 1
 log "4.19 daemons: $(for s in rmt_storage tftp_server pd_mapper qrtr-ns; do echo -n "$s=$(getprop init.svc.vendor.$s) "; done)"
-# remoteproc numbering depends on which DSPs are enabled in DT (adsp may take
-# remoteproc0); always look them up by name.
-rp() { for r in /sys/class/remoteproc/remoteproc*; do [ "$(cat $r/name 2>/dev/null)" = "$1" ] && { echo $r; return; }; done; }
-MSS=$(rp modem); ADSP=$(rp adsp)
-log "remoteproc: modem=$MSS adsp=$ADSP"
-[ -n "$MSS" ] && echo disabled > $MSS/coredump 2>/dev/null
-# Legacy (4.19 ABI) fastrpc for the vendor libadsprpc/sscrpcd: /dev/adsprpc-smd.
-# Only on kernels built with CONFIG_QCOM_FASTRPC=n (no /dev/fastrpc-adsp driver);
-# must be loaded before ADSP boots so it binds the fastrpcglink-apps-dsp channel.
-if [ ! -d /sys/bus/rpmsg/drivers/qcom,fastrpc ]; then
-    insmod $M/adsprpc_legacy.ko adsp_remoteheap_vmid=22,37; log "insmod adsprpc_legacy (vmid=22,37) rc=$?"
-fi
-# ADSP firmware lives in /vendor/firmware_mnt/image, which is not mounted yet when
-# the kernel tries to auto-boot it (~1 s, -ENOENT).  Start it now that /vendor is up.
-if [ -n "$ADSP" ] && [ "$(cat $ADSP/state)" = offline ]; then
-    echo start > $ADSP/state 2>/dev/null; log "adsp start rc=$? state=$(cat $ADSP/state)"
-    # The sensor services start at ~6 s, long before the ADSP sensor PD
-    # exists; sscrpcd/sensors.qti/the HAL then enumerate only the non-SSC
-    # sensors (3 of 37) and never retry.  Restart the chain on the ADSP now.
-    if [ "$(cat $ADSP/state)" = running ]; then
-        for s in vendor.sensors vendor.sensors.qti vendor.sensors-hal-1-0; do stop $s; done
-        for s in vendor.sensors vendor.sensors.qti vendor.sensors-hal-1-0; do start $s; done
-        log "sensor services restarted after the ADSP boot"
-    fi
-fi
 # Voice call DAIs (q6voice, ADR-027): the sound card DT links VoiceMMode1 to
 # q6voicedai, so snd-sm8250 stays deferred -- no sound card at all, media
 # included -- until these are loaded.  Dependency order.

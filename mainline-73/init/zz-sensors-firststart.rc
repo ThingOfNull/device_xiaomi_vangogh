@@ -1,0 +1,40 @@
+# [sensors-firststart 2026-11-28] 7.3 上 ADSP 由 vgmodem.sh 在 firmware 路径就绪后
+# 启动（约 15-22 s），而 4.19 vendor 的三个传感器服务按 class 在开机 ~6-14 s 就启动。
+# 旧实例在 ADSP 起来后被 vgmodem 重启，约一半冷启动里新 sscrpcd 在反向 RPC 在途时
+# 被 SIGKILL，DSP 侧 sensorspd 半初始化、不读 sns_reg_config，最终 ADSP
+# SNS_REG_INIT 断言复位（/mnt/i/Android/debug/2026-11-28-reset/）。
+#
+# 方案：三个服务开机一律不启（disabled），由 vgmodem.sh 在 ADSP state=running
+# 之后首次 start，只 start 不 stop —— 系统中永远不会出现"旧实例"。
+# 4.19 基线里这三个服务从未被 stop/restart；杀死 HAL 会让 system_server 的
+# SensorService 以 DEAD_OBJECT abort（SGC1，2026-11-28）。
+#
+# 文件名以 zz- 开头，保证 init 按目录字典序解析时本文件在 blob 的
+# android.hardware.sensors@1.0-service.rc / vendor.sensors.*.rc 之后，
+# override 才能生效（system/core/init/README.md: `override`）。
+# 恢复：删除本文件及 device.mk 中对应的 PRODUCT_COPY_FILES 行。
+
+service vendor.sensors /vendor/bin/sscrpcd sensorspd
+    class early_hal
+    user system
+    group system wakelock
+    capabilities BLOCK_SUSPEND
+    disabled
+    override
+
+service vendor.sensors.qti /vendor/bin/sensors.qti
+    class core
+    user system
+    group system
+    disabled
+    override
+
+service vendor.sensors-hal-1-0 /vendor/bin/hw/android.hardware.sensors@1.0-service
+    interface android.hardware.sensors@1.0::ISensors default
+    class hal
+    user system
+    group system wakelock uhid context_hub
+    capabilities BLOCK_SUSPEND
+    rlimit rtprio 10 10
+    disabled
+    override
