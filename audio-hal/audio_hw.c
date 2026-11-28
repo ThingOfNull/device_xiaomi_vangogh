@@ -93,6 +93,7 @@ static void adev_ultrasound_resume(struct alsa_audio_device *adev);
 #define PATH_ULTRASOUND_PROXIMITY "ultrasound-proximity"
 #define PATH_ULTRASOUND_OUTPUT "ultrasound-proximity-output"
 #define PATH_ULTRASOUND_ON "ultrasound-on"
+#define PATH_ULTRASOUND_RAMPDOWN "ultrasound-rampdown"
 
 /* Modem voice session IDs handed to the HAL through setParameters().
  * Subscription 1 runs in the VoiceMMode1 session (MVM "11C05000") and
@@ -594,6 +595,22 @@ static int adev_ultrasound_enable(struct alsa_audio_device *adev) {
         goto error;
     }
 
+    /* The vendor HAL does not stop at pcm_prepare(): ultrasound_extn_start
+     * (audio.primary.lito.so) runs start_tx then start_rx, and each does
+     * pcm_open() followed by pcm_start().  Without the trigger the streams
+     * stay PREPARED (trigger_time 0, hw_ptr 0) and the DSP never runs the
+     * engine, which is what ellfix3 showed on device.  Playback (TX) first,
+     * then capture (RX), as the vendor does.  The pseudo port is still
+     * started last, unlike the vendor: it works on our kernel and keeps it
+     * out of a torn-down DPCM path. */
+    if (pcm_start(adev->ultrasound_pcm_out) != 0 ||
+        pcm_start(adev->ultrasound_pcm_in) != 0) {
+        ALOGE("%s: cannot start the ultrasound PCMs (out: %s, in: %s)", __func__,
+              pcm_get_error(adev->ultrasound_pcm_out),
+              pcm_get_error(adev->ultrasound_pcm_in));
+        goto error;
+    }
+
     /* "Ultrasound Rx Port"=On starts AFE pseudo-port 0x8001, which makes
      * the DSP own the codec-DMA ports; the vendor only sets it through the
      * separate "ultrasound-on" path (mixer_paths_mtp.xml), never together
@@ -635,7 +652,7 @@ reset_paths:
 /* must be called with adev->lock held */
 static void adev_ultrasound_disable(struct alsa_audio_device *adev) {
     static const char *const paths[] = {
-        PATH_ULTRASOUND_INPUT, PATH_ULTRASOUND_PROXIMITY, PATH_ULTRASOUND_OUTPUT,
+        PATH_ULTRASOUND_PROXIMITY, PATH_ULTRASOUND_OUTPUT,
     };
     size_t i;
 
@@ -643,23 +660,37 @@ static void adev_ultrasound_disable(struct alsa_audio_device *adev) {
         adev->ultrasound_pcm_out == NULL) {
         return;
     }
-    /* Stop the pseudo port first ("ultrasound-on"), then let
-     * "Ultrasound Enable"=0 ramp the engine down, then close the PCMs. */
+    /* Mirror the vendor teardown (audio.primary.lito.so): ramp the engine
+     * down while both streams still run, stop the playback (TX) stream,
+     * ramp down again, stop pseudo-port 0x8001 while the capture (RX)
+     * stream still drains the engine data, then tear the route down and
+     * close the capture stream last.  ellfix3 stopped the pseudo port
+     * first, with both streams never started, and the DSP never answered
+     * that stop (-110), wedging AFE service 4:4 for every later command. */
     if (adev->ar != NULL) {
-        audio_route_reset_path(adev->ar, PATH_ULTRASOUND_ON);
+        audio_route_apply_path(adev->ar, PATH_ULTRASOUND_RAMPDOWN);
         audio_route_update_mixer(adev->ar);
-        for (i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
-            audio_route_reset_path(adev->ar, paths[i]);
-        }
-        audio_route_update_mixer(adev->ar);
-    }
-    if (adev->ultrasound_pcm_in != NULL) {
-        pcm_close(adev->ultrasound_pcm_in);
-        adev->ultrasound_pcm_in = NULL;
     }
     if (adev->ultrasound_pcm_out != NULL) {
         pcm_close(adev->ultrasound_pcm_out);
         adev->ultrasound_pcm_out = NULL;
+    }
+    if (adev->ar != NULL) {
+        audio_route_reset_path(adev->ar, PATH_ULTRASOUND_OUTPUT);
+        audio_route_apply_path(adev->ar, PATH_ULTRASOUND_RAMPDOWN);
+        audio_route_update_mixer(adev->ar);
+        audio_route_reset_path(adev->ar, PATH_ULTRASOUND_ON);
+        audio_route_update_mixer(adev->ar);
+        audio_route_reset_path(adev->ar, PATH_ULTRASOUND_INPUT);
+        for (i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+            audio_route_reset_path(adev->ar, paths[i]);
+        }
+        audio_route_update_mixer(adev->ar);
+        audio_route_reset_path(adev->ar, PATH_ULTRASOUND_RAMPDOWN);
+    }
+    if (adev->ultrasound_pcm_in != NULL) {
+        pcm_close(adev->ultrasound_pcm_in);
+        adev->ultrasound_pcm_in = NULL;
     }
     if (adev->ultrasound_enabled) {
         adev->ultrasound_enabled = false;
