@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Local manifest for building LineageOS 23.2 (or LineageOS 23.2-based ROMs)
+  for Xiaomi Mi 10 Lite Zoom (vangogh / SM7250) on mainline Linux 7.3.
+
+  Usage:
+    1. Copy this file to .repo/local_manifests/vangogh.xml
+    2. Run: repo sync
+    3. Apply platform patches: external/vangogh/apply-patches.sh
+    4. Build: source build/envsetup.sh && breakfast vangogh && mka bacon
+-->
+<manifest>
+  <remote name="thingofnull" fetch="https://github.com/ThingOfNull" />
+  <remote name="lineageos" fetch="https://github.com/LineageOS" />
+
+  <!-- Device trees -->
+  <project name="device_xiaomi_vangogh" path="device/xiaomi/vangogh"
+           remote="thingofnull" revision="lineage-23.2-7.3-stable" />
+  <project name="device_xiaomi_sm7250-common" path="device/xiaomi/sm7250-common"
+           remote="thingofnull" revision="lineage-23.2-7.3-stable" />
+
+  <!-- Vendor trees (prebuilt proprietary blobs) -->
+  <project name="xiaomi-vangogh-vendor" path="vendor/xiaomi/vangogh"
+           remote="thingofnull" revision="lineage-23.2-7.3-stable" />
+  <project name="xiaomi-vangogh-vendor-blob" path="vendor/xiaomi/sm7250-common"
+           remote="thingofnull" revision="lineage-23.2-7.3-stable" />
+
+  <!-- Xiaomi hardware HALs -->
+  <project name="android_hardware_xiaomi" path="hardware/xiaomi"
+           remote="thingofnull" revision="lineage-23.2-7.3-stable" />
+
+  <!-- Platform additions (libcamera 0.6.0 HAL + Mesa/minigbm/HIDL patches) -->
+  <project name="android_vangogh_external" path="external/vangogh"
+           remote="thingofnull" revision="lineage-23.2-7.3-stable" />
+
+  <!-- Mainline Linux 7.3 kernel source (prebuilt Image/DTB is shipped in sm7250-common/prebuilt-73/) -->
+  <project name="android_kernel_xiaomi_sm7250" path="kernel/xiaomi/sm7250"
+           remote="thingofnull" revision="lineage-23.2-7.3-stable" clone-depth="1" />
+
+  <!-- Downstream QTI UAPI headers only (used by Soong generated_kernel_includes for qcom-caf HALs) -->
+  <project name="android_kernel_xiaomi_sm7250" path="kernel/xiaomi/sm7250-headers"
+           remote="lineageos" revision="lineage-23.0" clone-depth="1" />
+</manifest>

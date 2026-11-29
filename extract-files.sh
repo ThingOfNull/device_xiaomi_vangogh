@@ -1,79 +1,22 @@
 #!/bin/bash
 #
-# Copyright (C) 2016 The CyanogenMod Project
-# Copyright (C) 2017-2020 The LineageOS Project
-#
+# SPDX-FileCopyrightText: The LineageOS Project
 # SPDX-License-Identifier: Apache-2.0
 #
-
-function blob_fixup() {
-    case "${1}" in
-        vendor/lib/hw/audio.primary.lito.so)
-            # Before
-            # 07 ad 01 eb  # bl         __android_log_print
-            # 52 b0 01 eb  # bl         send_haptic_data_to_xlog
-            # After
-            # 07 ad 01 eb  # bl         __android_log_print
-            # 00 f0 20 e3  # nop
-            sed -i 's|\x07\xad\x01\xeb\x52\xb0\x01\xeb|\x07\xad\x01\xeb\x00\xf0\x20\xe3|g' "${2}"
-
-            # Before
-            # 53 b0 01 eb  # bl         send_EarsCompensation_dailyuse_to_xlog
-            # 56 b0 01 eb  # bl         send_EarsCompensation_to_xlog
-            # After
-            # 00 f0 20 e3  # nop
-            # 00 f0 20 e3  # nop
-            sed -i 's|\x53\xb0\x01\xeb\x56\xb0\x01\xeb|\x00\xf0\x20\xe3\x00\xf0\x20\xe3|g' "${2}"
-
-            # Before
-            # 04 10 a0 e1  # cpy        r1,r4
-            # 57 b0 01 eb  # bl         send_music_playback_to_xlog
-            # After
-            # 04 10 a0 e1  # cpy        r1,r4
-            # 00 f0 20 e3  # nop
-            sed -i 's|\x04\x10\xa0\xe1\x57\xb0\x01\xeb|\x04\x10\xa0\xe1\x00\xf0\x20\xe3|g' "${2}"
-
-            # Before
-            # 18 10 90 e5  # ldr        r1,[r0,#0x18]
-            # 58 b0 01 eb  # bl         send_misound_data_to_xlog
-            # After
-            # 18 10 90 e5  # ldr        r1,[r0,#0x18]
-            # 00 f0 20 e3  # nop
-            sed -i 's|\x18\x10\x90\xe5\x58\xb0\x01\xeb|\x18\x10\x90\xe5\x00\xf0\x20\xe3|g' "${2}"
-
-            # Fix libaudioroute ABI mismatch: Android 16 libaudioroute.so changed
-            # struct mixer_state layout (union -> struct with byte_size field).
-            # Redirect to libaudioroute-v34.so (old ABI compat shim from hardware/lineage/compat).
-            patchelf --replace-needed libaudioroute.so libaudioroute-v34.so "${2}"
-            ;;
-        vendor/lib64/hw/audio.primary.lito.so)
-            # Fix libaudioroute ABI mismatch (see vendor/lib/hw/audio.primary.lito.so above)
-            patchelf --replace-needed libaudioroute.so libaudioroute-v34.so "${2}"
-            ;;
-        vendor/lib/libaudioroute_ext.so|vendor/lib64/libaudioroute_ext.so)
-            # Fix libaudioroute ABI mismatch (see vendor/lib/hw/audio.primary.lito.so above)
-            patchelf --replace-needed libaudioroute.so libaudioroute-v34.so "${2}"
-            ;;
-        vendor/lib64/vendor.qti.hardware.camera.postproc@1.0-service-impl.so)
-            hexdump -ve '1/1 "%.2X"' "${2}" | sed "s/210080529A0A0094/210080521F2003D5/g" | xxd -r -p > "${TMPDIR}/${1##*/}"
-            mv "${TMPDIR}/${1##*/}" "${2}"
-            ;;
-        vendor/lib64/camera/components/com.mi.node.watermark.so)
-            patchelf --add-needed "libpiex_shim.so" "${2}"
-            ;;
-    esac
-}
-
-# If we're being sourced by the common script that we called,
-# stop right here. No need to go down the rabbit hole.
-if [ "${BASH_SOURCE[0]}" != "${0}" ]; then
-    return
-fi
+# Compatibility wrapper for LineageOS 23.2+ Python extract-utils.
 
 set -e
 
-export DEVICE=vangogh
-export DEVICE_COMMON=sm7250-common
-export VENDOR=xiaomi
+MY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ANDROID_ROOT="$(cd "${MY_DIR}/../../.." && pwd)"
 
-"./../../${VENDOR}/${DEVICE_COMMON}/extract-files.sh" "$@"
+# LineageOS 23.2 extract-utils requires Python 3.10+; fall back to AOSP prebuilt python3 if needed.
+if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+    PREBUILT_PY_DIR="${ANDROID_ROOT}/prebuilts/build-tools/path/linux-x86"
+    if [ -x "${PREBUILT_PY_DIR}/python3" ]; then
+        export PATH="${PREBUILT_PY_DIR}:${PATH}"
+    fi
+fi
+
+cd "${MY_DIR}"
+exec "${MY_DIR}/extract-files.py" "$@"
