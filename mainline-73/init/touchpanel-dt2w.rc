@@ -1,0 +1,6 @@
+# vangogh 7.3: grant PowerHAL and sensors HAL access to touchpanel DT2W & palm nodes
+on boot
+    chown system system /sys/touchpanel/double_tap
+    chmod 0664 /sys/touchpanel/double_tap
+    chown system system /sys/class/touch/touch_dev/palm_sensor
+    chmod 0664 /sys/class/touch/touch_dev/palm_sensor

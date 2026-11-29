@@ -111,7 +111,7 @@ VANGOGH_73_MODULES := \
     system_heap cma_heap \
     mc videodev videobuf2-common videobuf2-memops videobuf2-v4l2 \
     videobuf2-dma-sg v4l2-async v4l2-fwnode v4l2-cci i2c-qcom-cci \
-    camcc-sm7250 qcom-pm8008 qcom-pm8008-regulator ov8856 ov16a1q qcom-camss \
+    camcc-sm7250 qcom-pm8008 qcom-pm8008-regulator ov8856 ov16a1q ov08a10 gc02m1 qcom-camss \
     led-class-flash leds-qcom-flash aw8624 nq-nci \
     rc-core spi-geni-qcom ir-spi snd-soc-qcom-elliptic
 
@@ -173,6 +173,8 @@ PRODUCT_COPY_FILES += \
 # oneshot，单次启动后不再重启。见 TECH_DEBT.md。
 PRODUCT_COPY_FILES += \
     $(VANGOGH_73_DIR)/init/msm_irqbalance.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/msm_irqbalance.rc \
+    $(VANGOGH_73_DIR)/init/touchpanel-dt2w.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/touchpanel-dt2w.rc \
+    $(VANGOGH_73_DIR)/sensors/lib64/hw/sensors.touchprox.so:$(TARGET_COPY_OUT_VENDOR)/lib64/hw/sensors.touchprox.so \
     $(VANGOGH_73_DIR)/init/vg-ir.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vg-ir.rc
 
 # H2 ramdisk 独有项（对比 /root/vangogh-mainline-73/h2-ramdisk.cpio.gz 得出，

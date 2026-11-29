@@ -151,13 +151,13 @@ fi
 # zero cameras.  Dependency order: media core -> vb2 -> v4l2 helper modules ->
 # CCI/clock/regulators -> sensors -> camss (its async notifier completes once
 # all enabled sensors have bound and then creates the sensor<->CSIPHY links
-# and the /dev/v4l-subdev* nodes).  ov48b2q is enabled in the DT, so it must be
+# and the /dev/v4l-subdev* nodes).  ov48b2q is disabled in the DT (never ACKs); the 4 working sensors must be
 # loaded before camss, whose async notifier waits for it to bind.
 for m in system_heap cma_heap \
          mc videodev videobuf2-common videobuf2-memops videobuf2-v4l2 \
          videobuf2-dma-sg v4l2-async v4l2-fwnode v4l2-cci i2c-qcom-cci \
          camcc-sm7250 qcom-pm8008 qcom-pm8008-regulator ov8856 ov16a1q \
-         ov48b2q qcom-camss; do
+         ov08a10 gc02m1 qcom-camss; do
     insmod $M/$m.ko; log "insmod $m rc=$?"
 done
 # libcamera allocates internal buffers from a dma-heap (DmaBufAllocator opens

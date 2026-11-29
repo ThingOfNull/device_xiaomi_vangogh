@@ -29,7 +29,7 @@
          reference them (nested paths are resolved while parsing). -->
     <path name="speaker-codec">
         <ctl name="PCM Source" value="ASP" />
-        <ctl name="Analog PCM Volume" value="0" />
+        <ctl name="Analog PCM Volume" value="14" />
     </path>
 
     <path name="earpiece-codec">

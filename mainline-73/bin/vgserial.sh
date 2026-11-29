@@ -82,9 +82,10 @@ start_adbd() {
 # one AVC audit line per task and floods dmesg/serial once per second.
 # Check our own pidfile and /proc/<pid>/comm instead.
 adbd_running() {
-    pid=$(cat /dev/vgadbd.pid 2>/dev/null)
+    read -r pid < /dev/vgadbd.pid 2>/dev/null || return 1
     [ -n "$pid" ] || return 1
-    [ "$(cat /proc/$pid/comm 2>/dev/null)" = "adbd" ]
+    read -r comm < "/proc/$pid/comm" 2>/dev/null || return 1
+    [ "$comm" = "adbd" ]
 }
 
 # adbd keeps root at startup when service.adb.root=1 and ro.debuggable=1
@@ -128,7 +129,7 @@ fi
 # manually-started adbd exit (it expects init to restart it); with the
 # supervisor blocked behind a foreground vgsh this never happens and the
 # phone loses USB entirely (seen on v40). Keep it in its own loop.
-( while :; do adbd_running || start_adbd; sleep 1; done ) &
+( while :; do adbd_running || start_adbd; sleep 3; done ) &
 echo "vgadb: adbd supervisor started"
 
 i=0
