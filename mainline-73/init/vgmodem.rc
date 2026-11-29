@@ -49,6 +49,9 @@ on property:vendor.vg.act_fp=1
 on property:vendor.vg.act_vibrator=1
     restart vendor.qti.vibrator
     setprop vendor.vg.act_vibrator 0
+on property:vendor.vg.act_light=1
+    restart vendor.light-default
+    setprop vendor.vg.act_light 0
 on property:vendor.vg.act_nfc=1
     restart vendor.nfc_hal_service
     setprop vendor.vg.act_nfc 0

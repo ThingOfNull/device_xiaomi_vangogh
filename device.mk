@@ -16,6 +16,12 @@ PRODUCT_COPY_FILES += \
     device/xiaomi/vangogh/bringup-510/init/android.hardware.drm@1.3-service.widevine.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/android.hardware.drm@1.3-service.widevine.rc
 endif
 
+# [mainline-73] Must precede inherit-product(sm7250-common/lito.mk) so
+# first-match-wins overrides vendor/xiaomi/sm7250-common's widevine.rc
+# (widevine needs libcrypto-v33.so and otherwise crash-loops every 5s).
+PRODUCT_COPY_FILES += \
+    device/xiaomi/vangogh/mainline-73/init/android.hardware.drm@1.3-service.widevine.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/android.hardware.drm@1.3-service.widevine.rc
+
 # Inherit from sm7250-common
 $(call inherit-product, device/xiaomi/sm7250-common/lito.mk)
 
@@ -111,12 +117,13 @@ VANGOGH_73_MODULES := \
     system_heap cma_heap \
     mc videodev videobuf2-common videobuf2-memops videobuf2-v4l2 \
     videobuf2-dma-sg v4l2-async v4l2-fwnode v4l2-cci i2c-qcom-cci \
-    camcc-sm7250 qcom-pm8008 qcom-pm8008-regulator ov8856 ov16a1q ov08a10 gc02m1 qcom-camss \
-    led-class-flash leds-qcom-flash aw8624 nq-nci \
+    camcc-sm7250 qcom-pm8008 qcom-pm8008-regulator ov8856 ov16a1q ov08a10 gc02m1 ov48b2q qcom-camss \
+    led-class-flash leds-qcom-flash led-class-multicolor qcom-pbs leds-qcom-lpg aw8624 nq-nci \
     rc-core spi-geni-qcom ir-spi snd-soc-qcom-elliptic
 
 # Camera modules (ADR-040): loaded at boot by vgmodem.sh before the libcamera
-# HAL probes /dev/media0.  ov48b2q is disabled in the DT (never ACKs on CCI0).
+# HAL probes /dev/media0 (5 physical sensors: wide OV48B2Q, front OV16A1Q,
+# ultrawide OV8856, tele OV08A10, macro GC02M1).
 
 # WCN3990 WiFi/BT 固件与调制解调器/QMI 用户态（make-vendor-l23-wifi8.sh）。
 PRODUCT_COPY_FILES += \
@@ -197,39 +204,27 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     $(VANGOGH_73_DIR)/vulkan/freedreno_icd.aarch64.json:$(TARGET_COPY_OUT_VENDOR)/etc/vulkan/icd.d/freedreno_icd.aarch64.json
 
-# QTI gralloc/mapper 栈（make-vendor-l23-wifi14.sh）。这些库依赖
-# libgralloc.qti，而本树 hardware/qcom/sm7250/display 没有该模块定义，
-# 无法从源码构建，按二进制收入（sha256 见 SOURCE-MIGRATION-73.md）。
-PRODUCT_COPY_FILES += \
-    $(VANGOGH_73_DIR)/qti-mapper/lib64/hw/android.hardware.graphics.mapper@3.0-impl-qti-display.so:$(TARGET_COPY_OUT_VENDOR)/lib64/hw/android.hardware.graphics.mapper@3.0-impl-qti-display.so \
-    $(VANGOGH_73_DIR)/qti-mapper/lib64/hw/android.hardware.graphics.mapper@4.0-impl-qti-display.so:$(TARGET_COPY_OUT_VENDOR)/lib64/hw/android.hardware.graphics.mapper@4.0-impl-qti-display.so \
-    $(VANGOGH_73_DIR)/qti-mapper/lib64/hw/gralloc.qcom.so:$(TARGET_COPY_OUT_VENDOR)/lib64/hw/gralloc.qcom.so \
-    $(VANGOGH_73_DIR)/qti-mapper/lib64/libgralloccore.so:$(TARGET_COPY_OUT_VENDOR)/lib64/libgralloccore.so \
-    $(VANGOGH_73_DIR)/qti-mapper/lib64/libgralloc.qti.so:$(TARGET_COPY_OUT_VENDOR)/lib64/libgralloc.qti.so \
-    $(VANGOGH_73_DIR)/qti-mapper/lib64/libgrallocutils.so:$(TARGET_COPY_OUT_VENDOR)/lib64/libgrallocutils.so \
-    $(VANGOGH_73_DIR)/qti-mapper/lib64/libqdMetaData.so:$(TARGET_COPY_OUT_VENDOR)/lib64/libqdMetaData.so \
-    $(VANGOGH_73_DIR)/qti-mapper/lib64/vendor.qti.hardware.display.mapperextensions@1.1.so:$(TARGET_COPY_OUT_VENDOR)/lib64/vendor.qti.hardware.display.mapperextensions@1.1.so
-
-# 同一 VINTF fragment 不能走 PRODUCT_COPY_FILES（构建直接报错），用
-# mainline-73/Android.bp 里的 vintf_fragment 模块安装到
-# /vendor/etc/vintf/manifest/（与 make-vendor-l23-wifi14.sh 的目标路径一致）。
-PRODUCT_PACKAGES += \
-    android.hardware.graphics.mapper-impl-qti-display.xml
+# 7.3 图形栈：drm_hwc composer3 + minigbm 全栈 (AIDL allocator + Gralloc5 mapper + HIDL 4.0 mapper) + turnip。
+# 移除旧 QTI mapper@3.0/4.0-impl-qti-display（qdgralloc 句柄布局 ints=23 与 minigbm ints=33 冲突，
+# 导致 HIDL 2.4 相机 provider 的 camera.device@3.2-impl importBuffer 全部报 Invalid gralloc handle）。
 PRODUCT_SOONG_NAMESPACES += $(LOCAL_PATH)
 
-# 7.3 图形栈：drm_hwc composer3 + minigbm AIDL allocator/mapper + turnip
-# （make-vendor-l23-graft.sh；wifi16/17 的 turnip 补丁已在 external/mesa3d 源码中）。
 PRODUCT_PACKAGES += \
     android.hardware.composer.hwc3-service.drm \
     android.hardware.graphics.allocator-service.minigbm \
+    android.hardware.graphics.mapper@4.0-impl.minigbm \
     mapper.minigbm \
     vulkan.freedreno
 
 # qcrild/qcrild2/netmgrd 缺库（make-vendor-l23-wifi12/13）：两者在本树均有源码
 # 模块，改为编译安装，不再从 4.19 vendor 复制。
+# android.hardware.power@1.2.vendor：gnss@2.1-impl-qti 依赖，缺此库导致 gnss_service
+# 无法注册并阻塞 system_server 开机；android.hardware.bluetooth-service.default：7.3 主线 HCI BT HAL。
 PRODUCT_PACKAGES += \
     libqservice \
-    librmnetctl
+    librmnetctl \
+    android.hardware.power@1.2.vendor \
+    android.hardware.bluetooth-service.default
 
 # 7.3 下这些 HAL 无驱动/会崩溃循环（wifi9-12 注入链删除其 VINTF XML 并 disabled
 # rc 的等价做法）：GNSS XML 在 vendor/xiaomi/sm7250-common/sm7250-common-vendor.mk

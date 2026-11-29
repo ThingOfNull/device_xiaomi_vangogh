@@ -87,9 +87,18 @@ if [ -n "$ADSP" ] && [ "$(cat $ADSP/state)" = offline ]; then
         log "sensor services started after ADSP up: sensors=$(getprop init.svc.vendor.sensors) qti=$(getprop init.svc.vendor.sensors.qti) hal=$(getprop init.svc.vendor.sensors-hal-1-0)"
     fi
 fi
-# PM8150L flash/torch LED (SPMI SID5 led-controller@d300) -> white:flash.
+# PM8150L flash/torch LED (SPMI SID5 led-controller@d300) -> white:flash,
+# plus PM8150L LPG white notification LED (channel 3) -> /sys/class/leds/white.
 insmod $M/led-class-flash.ko; log "insmod led-class-flash rc=$?"
 insmod $M/leds-qcom-flash.ko; log "insmod leds-qcom-flash rc=$?"
+insmod $M/led-class-multicolor.ko; insmod $M/qcom-pbs.ko; insmod $M/leds-qcom-lpg.ko; log "insmod leds-qcom-lpg rc=$?"
+if [ -d /sys/class/leds/white ]; then
+    for n in brightness max_brightness trigger delay_on delay_off hw_pattern; do
+        [ -e "/sys/class/leds/white/$n" ] && { chown system:system "/sys/class/leds/white/$n"; chmod 0664 "/sys/class/leds/white/$n"; }
+    done
+    setprop vendor.vg.act_light 1
+    log "white notification LED ready, light HAL restart requested"
+fi
 # Hand the torch node to the camera provider (user cameraserver, group camera)
 # so its libcamera HAL can drive torch mode: the LED class attribute is
 # created 0644 root:root.  SELinux labels it sysfs_leds via genfs_contexts.
@@ -97,8 +106,15 @@ LED=/sys/class/leds/white:flash/brightness
 [ -e "$LED" ] && { chown system:camera "$LED"; chmod 0660 "$LED"; \
 	log "torch $LED -> $(stat -c '%U:%G %a' "$LED")"; }
 # AW8624 haptics: loads aw8624_haptic.bin from the $FWROOT farm (set above).
+# Restore factory LRA trim calibration from persist if present.
 # vendor.qti.vibrator enumerates /dev/input only once, so restart it after.
 insmod $M/aw8624.ko; log "insmod aw8624 rc=$?"
+for awdev in /sys/bus/i2c/devices/*-005a; do
+    if [ -e "$awdev/f0_save" ] && [ -r /mnt/vendor/persist/haptics/vib_cal_osc ]; then
+        cat /mnt/vendor/persist/haptics/vib_cal_osc > "$awdev/f0_save" 2>/dev/null
+        log "aw8624 persist f0_save=$(cat "$awdev/f0_save" 2>/dev/null)"
+    fi
+done
 setprop vendor.vg.act_vibrator 1
 # NXP SN1xx NFC (nq-nci) -> /dev/nq-nci for vendor.nfc_hal_service.
 insmod $M/nq-nci.ko; log "insmod nq-nci rc=$?"
@@ -157,7 +173,7 @@ for m in system_heap cma_heap \
          mc videodev videobuf2-common videobuf2-memops videobuf2-v4l2 \
          videobuf2-dma-sg v4l2-async v4l2-fwnode v4l2-cci i2c-qcom-cci \
          camcc-sm7250 qcom-pm8008 qcom-pm8008-regulator ov8856 ov16a1q \
-         ov08a10 gc02m1 qcom-camss; do
+         ov08a10 gc02m1 ov48b2q qcom-camss; do
     insmod $M/$m.ko; log "insmod $m rc=$?"
 done
 # libcamera allocates internal buffers from a dma-heap (DmaBufAllocator opens
