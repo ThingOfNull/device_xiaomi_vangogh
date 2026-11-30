@@ -32,6 +32,11 @@ on property:init.svc.vendor.pd_mapper=running
 on property:init.svc.vendor.qrtr-ns=running
     stop vendor.qrtr-ns
 
+# qseecomd exits on mainline without RPMB and never sets this property;
+# keymaster HAL waits on it, so set it early in init before keystore2/vold.
+on post-fs
+    setprop vendor.sys.listeners.registered true
+
 # Start the bring-up at firmware_mounts_complete (~12.8 s) instead of boot
 # (~14.4 s): the ADSP has to be up before system_server's SensorService asks
 # for ISensors (measured 1.6-4.2 s before the ADSP up in every SG/SGD boot),

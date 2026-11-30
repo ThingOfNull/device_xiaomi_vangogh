@@ -26,6 +26,7 @@ setprop vendor.vg.act_fp 1; log "goodix_fp perms set, fingerprint HAL restart re
 # hci0 open failed "Direct firmware load for qca/crbtfw32.tlv failed -2".)
 FWROOT=/data/vendor/fwroot
 mkdir -p $FWROOT
+chmod 0755 $FWROOT
 rm -f $FWROOT/* 2>/dev/null
 # One ln invocation per tree (a per-file loop forked ~375 times and took
 # ~16 s, which pushed Bluetooth past the framework's enable).  ln with
@@ -238,6 +239,7 @@ insmod $M/ipa.ko; log "insmod ipa rc=$?"
 # the wait for it comes after the modem has been brought up below.
 insmod $M/rmnet.ko; log "insmod rmnet rc=$?"
 mkdir -p /data/vendor/tmp/tqftpserv
+chmod 0755 /data/vendor/tmp /data/vendor/tmp/tqftpserv
 # Run as init services (vgmodem.rc): init kills the whole process group of a
 # oneshot service when it exits, so daemons forked from here die with it.
 setprop vendor.vg.act_start_tqftpserv 1; log "start vg-tqftpserv requested"

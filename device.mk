@@ -137,7 +137,9 @@ PRODUCT_COPY_FILES += \
     $(VANGOGH_73_DIR)/bin/vg-tqftpserv:$(TARGET_COPY_OUT_VENDOR)/bin/vg-tqftpserv \
     $(VANGOGH_73_DIR)/init/vgmodem.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vgmodem.rc
 
-# 7.3 bring-up 生命线（make-vendor-l23-graft.sh）：beacon 解除、串口 shell、adb gadget。
+# 7.3 bring-up 生命线（串口 shell / 无鉴权 adb gadget / 调试探针）：仅在 userdebug/eng 下保留，
+# user 正式发布版走标准 Android USB Gadget HAL (MTP/PTP/RNDIS/鉴权 ADB)。
+ifneq ($(TARGET_BUILD_VARIANT),user)
 PRODUCT_COPY_FILES += \
     $(VANGOGH_73_DIR)/bin/vghb.sh:$(TARGET_COPY_OUT_VENDOR)/bin/vghb.sh \
     $(VANGOGH_73_DIR)/bin/vgsh.sh:$(TARGET_COPY_OUT_VENDOR)/bin/vgsh.sh \
@@ -150,6 +152,7 @@ PRODUCT_COPY_FILES += \
 # [IR 2026-11-27] /dev/lirc0 发射自检工具（与 AIDL IR 服务走同一条路径）。
 PRODUCT_PACKAGES += \
     vg-ir-test
+endif
 
 # 4.19 HAL rc 覆盖（make-vendor-l23-wifi8.sh）：wifi HAL 等 wlan0 就绪再由
 # vgmodem.sh 启动；QTI BT HAL 与 7.3 内核 HCI 栈抢同一个 UART，必须禁掉。
